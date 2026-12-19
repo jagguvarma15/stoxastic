@@ -8,6 +8,12 @@ export interface Checked {
   ms: number;
   /** The end of what it printed, when it failed. */
   output: string;
+  /** A command that makes the directory ready, not one that judges the work. */
+  setup?: true;
+  /** It failed, and passed when run again with nothing changed. `output` is from the failure. */
+  flaky?: true;
+  /** It fails on the code as it was before the change too, so it says nothing about the change. */
+  before?: true;
 }
 
 /** Run a shell command in a ticket's directory and return what it printed. Confined when the ticket is. */
