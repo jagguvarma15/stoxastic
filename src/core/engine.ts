@@ -297,12 +297,16 @@ export function disprove(state: State, ticketId: string, findings: string, round
   return true;
 }
 
-/** The work passed its proof: the next failure starts counting from one. `digest` names the change that passed. */
-export function proven(state: State, ticketId: string, digest?: string): void {
+/**
+ * The work passed its proof: the next failure starts counting from one.
+ * `digest` names the change that passed, and `result` is what a person is told of it.
+ */
+export function proven(state: State, ticketId: string, digest?: string, result?: Ticket['result']): void {
   const ticket = state.tickets[ticketId];
   if (!ticket) return;
   delete ticket.proofRounds;
   if (digest) ticket.proven = digest;
+  if (result) ticket.result = result;
 }
 
 export function interrupt(state: State, ticketId: string, why: string, now = clock()): void {
