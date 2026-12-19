@@ -23,12 +23,6 @@ export interface Case {
  */
 export type PointEvidence = 'shown' | 'read' | 'word' | 'unconfirmed' | 'unmet';
 
-/** What the config asked for, so that what was switched off is not reported as missing. */
-export interface Wanted {
-  review: boolean;
-  points: boolean;
-}
-
 const some = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const tick = (command: string) => `\`${command}\``;
 const list = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : (items[0] ?? ''));
@@ -43,8 +37,9 @@ function evidenceFor(point: Ruled, evidence: Evidence): PointEvidence {
   return point.test && tests.some((file) => file === point.test || file.endsWith(`/${point.test}`) || point.test!.endsWith(`/${file}`)) ? 'shown' : 'read';
 }
 
-/** The case for a change that passed its proof. */
-export function caseOf(evidence: Evidence, wanted: Wanted = { review: true, points: true }): Case {
+/** The case for a change that passed its proof. What was switched off in the config is not reported as missing. */
+export function caseOf(evidence: Evidence): Case {
+  const wanted = evidence.wanted ?? { review: true, points: true };
   const established: string[] = [];
   const toCheck: string[] = [];
   const checks = evidence.checks.filter((check) => !check.setup);
