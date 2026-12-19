@@ -1,10 +1,9 @@
 import { Check, ChevronRight, CircleAlert, LoaderCircle, ShieldAlert, ShieldCheck, ShieldEllipsis, X } from 'lucide-react';
 import { AnimatePresence, m } from 'motion/react';
 import { memo, useState, type ReactNode } from 'react';
-import type { Call, Step, Turn } from './api.ts';
+import type { Call, Step, Story, Turn } from './api.ts';
 import { compact, span, timeOf } from './format.ts';
-import { Elapsed, Empty, INK, Inline, Output, Prose, type Tone } from './parts.tsx';
-import { useShown } from './ticket.tsx';
+import { Elapsed, INK, Inline, Output, Prose, type Tone } from './parts.tsx';
 
 const OUTCOME: Record<string, { label: string; tone: Tone }> = {
   ready: { label: 'Reported ready', tone: 'good' },
@@ -17,15 +16,14 @@ const OUTCOME: Record<string, { label: string; tone: Tone }> = {
   interrupted: { label: 'Interrupted', tone: 'ask' },
 };
 
-export function StoryTab() {
-  const { story, running, stage } = useShown();
-  if (!story.length) return <Empty title="Nothing has run yet">{running && stage === 'queued' ? 'Work starts in a moment.' : 'The story begins when stoXastic starts on this ticket.'}</Empty>;
-  return <div className="space-y-3">{story.map((turn, index) => <TurnPart key={turn.number} turn={turn} last={index === story.length - 1} />)}</div>;
+/** Every turn of the work, in the order it happened. `open` names the turn that starts open, if one does. */
+export function Turns({ story, open }: { story: Story; open?: number }) {
+  return <div className="space-y-3">{story.map((turn) => <TurnPart key={turn.number} turn={turn} starts={turn.number === open} />)}</div>;
 }
 
-const TurnPart = memo(function TurnPart({ turn, last }: { turn: Turn; last: boolean }) {
-  // The newest turn is open when the page opens. After that only a person opens or closes one, so nothing moves while they read.
-  const [open, setOpen] = useState(last);
+const TurnPart = memo(function TurnPart({ turn, starts }: { turn: Turn; starts: boolean }) {
+  // Only a person opens or closes a turn after the page opened, so nothing moves while they read.
+  const [open, setOpen] = useState(starts);
   // Steps arrive in a turn that was live when it came on the page. They stay the same elements when it ends, so one that is open stays open.
   const [grows] = useState(turn.live);
   const ended = turn.outcome ? (OUTCOME[turn.outcome] ?? { label: turn.outcome, tone: 'none' as const }) : turn.live ? { label: 'Working', tone: 'live' as const } : { label: 'Cut off', tone: 'ask' as const };
@@ -46,8 +44,12 @@ const TurnPart = memo(function TurnPart({ turn, last }: { turn: Turn; last: bool
           {grows
             ? <AnimatePresence initial={false}>{turn.steps.map((step, index) => <StepPart key={step.id} step={step} live={turn.live && index === turn.steps.length - 1} arriving />)}</AnimatePresence>
             : turn.steps.map((step) => <StepPart key={step.id} step={step} live={false} />)}
-          {turn.stopped && <Row mark={<CircleAlert size={14} className="text-ask" />}><p className="text-ask">A limit stopped the turn: {turn.stopped}</p></Row>}
-          {turn.error && <Row mark={<X size={14} className="text-bad" />}><p className="text-bad wrap-anywhere">{turn.error}</p></Row>}
+          {turn.trouble.map((trouble) => (
+            <Row key={trouble.kind} mark={<CircleAlert size={14} className={trouble.kind === 'error' ? 'text-bad' : 'text-ask'} />}>
+              <p className={`wrap-anywhere ${trouble.kind === 'error' ? 'text-bad' : 'text-ask'}`}>{trouble.what}</p>
+              {trouble.detail && <div className="mt-1.5"><Output text={trouble.detail} /></div>}
+            </Row>
+          ))}
           {turn.reports.filter((report) => report.kind !== 'progress' || turn.outcome === 'unproven').map((report, index) => (
             <Row key={index} mark={<span className={`size-2 rounded-full bg-current ${INK[ended.tone]}`} />} last>
               <p className={`text-label font-medium ${INK[ended.tone]}`}>{ended.label}</p>
@@ -60,10 +62,10 @@ const TurnPart = memo(function TurnPart({ turn, last }: { turn: Turn; last: bool
   );
 });
 
-const Arrow = ({ open }: { open: boolean }) => <ChevronRight size={14} aria-hidden className={`shrink-0 text-faint transition-transform ${open ? 'rotate-90' : ''}`} />;
+export const Arrow = ({ open }: { open: boolean }) => <ChevronRight size={14} aria-hidden className={`shrink-0 text-faint transition-transform ${open ? 'rotate-90' : ''}`} />;
 
 /** Content that folds open and shut. Shut, it is not on the page at all. */
-function Folding({ open, children }: { open: boolean; children: ReactNode }) {
+export function Folding({ open, children }: { open: boolean; children: ReactNode }) {
   return (
     <AnimatePresence initial={false}>
       {open && <m.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">{children}</m.div>}
@@ -147,7 +149,7 @@ const SEVERITY: Record<string, { label: string; tone: Tone }> = {
 /** What stoXastic established itself: each check it ran, and what a second session found. */
 function ProofPart({ proof }: { proof: NonNullable<Step['proof']> }) {
   const { checks = [], verdict, unreviewed, failed } = proof;
-  // A leaked secret is in neither the checks nor the review, and older traces hold only this list.
+  // What sent the work back that is neither a check nor a review finding: a point, a flag, a secret, a file not committed.
   const others = failed.filter((what) => !(checks.length && what.startsWith('check: ')) && !(verdict && what.startsWith('review: ')));
   return (
     <div className="space-y-3">
