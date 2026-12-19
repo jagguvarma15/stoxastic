@@ -341,13 +341,22 @@ Changing a prompt, a model or a limit should be a measured decision. Two things 
 
 ### The trace
 
-Every turn is recorded as it happens in `.stoxastic/traces/<ticket>.jsonl`: when it started and with what, what the worker said between its tool calls, each call (what was called, with what, whether it worked, how long it took), each proof of a claim of ready (how every check went, the reviewer's verdict and its own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome). What a ticket has changed is kept beside it, in `.stoxastic/changes/<ticket>.patch`. stoXastic's own keys are masked in both.
+Every turn is recorded as it happens in `.stoxastic/traces/<ticket>.jsonl`: when it started and with what, what the worker said between its tool calls, each call (what was called, with what, whether it worked, how long it took, and the end of what it printed if it failed), each proof of a claim of ready (how every check went, the reviewer's verdict and its own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome). What a ticket has changed is kept beside it, in `.stoxastic/changes/<ticket>.patch`. stoXastic's own keys are masked in both.
 
 ```bash
 bin/stoxastic.js show T1
 ```
 
-lays one ticket out turn by turn, tool by tool.
+lays one ticket out turn by turn, tool by tool. Under a call that failed is the line of its output that says why. A turn that went wrong ends with what went wrong, worked out from the trace by rule, with no model involved:
+
+| It says | When |
+| --- | --- |
+| A limit stopped it | The turn reached its time limit, or the ticket or the day reached its tokens |
+| The session failed | The model provider or the session itself gave an error |
+| Its work did not pass | The proof sent the work back, with what failed |
+| It ended without reporting | The worker stopped and said nothing |
+| A command failed 3 times | The same call kept failing with nothing learned in between |
+| It was refused | The sandbox or the file guard refused a call |
 
 ```bash
 bin/stoxastic.js stats
@@ -371,7 +380,7 @@ runs a set of tasks and scores them. Each task is a small repository, a request,
 | `--tasks <dir>` | Use your own tasks instead of the built-in ones |
 | `--compare <a.json> <b.json>` | Show what changed between two earlier runs, task by task |
 
-Results are saved under `.stoxastic/evals/`, next to each task's own state, work and trace, so a failure can be read with `show`.
+Results are saved under `.stoxastic/evals/`, next to each task's own state, work and trace, so a failure can be read with `show`. Each score keeps what went wrong in its turns, and a comparison shows it, so two runs can be told apart by how tasks failed and not only by how many did.
 
 The ten built-in tasks in `evals/` cover code changes (a bug a test points at, a crash with no test, a feature with tests, a refactor, a rename across files) and the judgement around them:
 

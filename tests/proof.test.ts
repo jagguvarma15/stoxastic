@@ -357,7 +357,7 @@ test('the trace holds what a worker said and did, and none of the keys stoXastic
     turn.spent?.({ input: 900, output: 100 });
     turn.did?.({ kind: 'say', text: `The key is ${key}.` });
     turn.did?.({ kind: 'call', id: 'a', name: 'Bash', input: `cat ${turn.dir}/a.txt ${key}` });
-    turn.did?.({ kind: 'tool', id: 'a', name: 'Bash', input: `cat ${turn.dir}/a.txt ${key}`, ok: true, ms: 1 });
+    turn.did?.({ kind: 'tool', id: 'a', name: 'Bash', input: `cat ${turn.dir}/a.txt ${key}`, ok: false, ms: 1, output: `cat: ${turn.dir}/a.txt: No such file (${key})` });
     return { reports: [report('waiting')] };
   });
   local.ask('Look around.', 'alice');
@@ -367,7 +367,7 @@ test('the trace holds what a worker said and did, and none of the keys stoXastic
   assert.deepEqual(trace, [
     { kind: 'say', text: 'The key is [key].' },
     { kind: 'call', id: 'a', name: 'Bash', input: 'cat a.txt [key]' },
-    { kind: 'tool', id: 'a', name: 'Bash', input: 'cat a.txt [key]', ok: true, ms: 1, spent: 1000 },
+    { kind: 'tool', id: 'a', name: 'Bash', input: 'cat a.txt [key]', ok: false, ms: 1, output: 'cat: a.txt: No such file ([key])', spent: 1000 },
   ]);
   assert.equal(loadChange(stateDir, 'T1'), undefined, 'nothing changed, so there is no change to read');
 
