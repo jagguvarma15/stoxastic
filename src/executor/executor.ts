@@ -3,13 +3,14 @@ import type { Input, Report, Ticket, Usage } from '../core/model.ts';
 
 /**
  * One thing a session did, told as it happens: it said something to whoever
- * follows its work, it began a tool call, or a call came back. What a model
- * thinks to itself is never among them.
+ * follows its work, it began a tool call, or a call came back. A call that
+ * failed comes back with the end of what it printed. What a model thinks to
+ * itself is never among them.
  */
 export type Activity =
   | { kind: 'say'; text: string }
   | ({ kind: 'call' } & Calling)
-  | ({ kind: 'tool'; ok: boolean; ms: number } & Partial<Pick<Calling, 'id'>> & Omit<Calling, 'id'>);
+  | ({ kind: 'tool'; ok: boolean; ms: number; output?: string } & Partial<Pick<Calling, 'id'>> & Omit<Calling, 'id'>);
 
 export interface Calling {
   /** Joins a call's beginning to its end. */
