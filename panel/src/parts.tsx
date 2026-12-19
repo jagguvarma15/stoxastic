@@ -1,11 +1,11 @@
 // The small pieces every screen is made of.
 
-import { Ban, Check, CircleCheck, CircleDashed, CirclePause, CircleQuestionMark, CircleX, Copy, GitMerge, GitPullRequest, Hourglass, LoaderCircle, OctagonAlert, type LucideIcon } from 'lucide-react';
+import { Ban, Check, CircleCheck, CircleDashed, CirclePause, CircleQuestionMark, CircleX, Copy, GitMerge, GitPullRequest, Hourglass, ListChecks, LoaderCircle, OctagonAlert, ShieldCheck, ShieldQuestionMark, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { OverviewView } from './api.ts';
+import type { OverviewView, Standing as Decision } from './api.ts';
 import { clock, useNow } from './format.ts';
 
-type Row = Pick<OverviewView['ended'][number], 'stage' | 'end'>;
+type Row = Pick<OverviewView['earlier'][number], 'stage' | 'end'>;
 export type Tone = 'live' | 'ask' | 'bad' | 'good' | 'none';
 
 export const INK: Record<Tone, string> = { live: 'text-live', ask: 'text-ask', bad: 'text-bad', good: 'text-good', none: 'text-faint' };
@@ -41,6 +41,16 @@ export function standing(ticket: Row, running: boolean): Standing {
   // Nothing works on it while no stoXastic runs, whatever the state says.
   if (ticket.stage === 'working' && !running) return { label: 'Interrupted', tone: 'ask', Icon: CirclePause };
   return STAGE[ticket.stage];
+}
+
+const some = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** How work that says ready stands for the person deciding on it. Anything else stands as its stage says. */
+export function decision(of: Decision, toCheck: number): Standing | undefined {
+  if (of === 'proven') return { label: 'Proven', tone: 'good', Icon: ShieldCheck };
+  if (of === 'check') return { label: `Check ${some(toCheck, 'thing')}`, tone: 'ask', Icon: ListChecks };
+  if (of === 'unproven') return { label: 'Not proven', tone: 'ask', Icon: ShieldQuestionMark };
+  return undefined;
 }
 
 export function Mark({ of: { Icon, tone, turning }, size = 16 }: { of: Standing; size?: number }) {
