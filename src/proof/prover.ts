@@ -16,6 +16,8 @@ export interface ProofSettings {
   review: boolean;
   /** How long one check command may run. */
   checkMinutes: number;
+  /** Whether requests are split into points. Only said in the evidence: the points themselves come with the job. */
+  points?: boolean;
 }
 
 export interface ProofJob {
@@ -76,6 +78,8 @@ export interface Evidence {
   unreviewed?: string;
   /** Why nothing could be checked at all, when stoXastic itself failed. */
   unchecked?: string;
+  /** What the config asked for, so that what was switched off is not read as missing. */
+  wanted?: { review: boolean; points: boolean };
 }
 
 /** What stoXastic itself established about work a worker called ready. */
@@ -116,7 +120,7 @@ export async function prove(settings: ProofSettings, executor: Executor, job: Pr
   const points: Ruled[] = active(job.points).map((point) => ({ ...point, ...(how(point.id) && { how: how(point.id) }) }));
   const flags: Flagged[] = flag(files, job.tests);
   const tests = { files: files.filter((file) => !file.deleted && isTest(file.file, job.tests)).map((file) => file.file), source: files.some((file) => !isTest(file.file, job.tests)) };
-  const evidence: Evidence = { checks: [], ...(diff && { tests }), ...(flags.length && { flags }), ...(points.length && { points }) };
+  const evidence: Evidence = { checks: [], ...(diff && { tests }), ...(flags.length && { flags }), ...(points.length && { points }), wanted: { review: settings.review, points: settings.points ?? true } };
   const done = (more: Partial<Proof> = {}): Proof => ({ ...evidence, pass: findings.length === 0, findings, failed, digest, ...more });
 
   // By rule, and before anything is run or paid for: a report that passes over a point.
