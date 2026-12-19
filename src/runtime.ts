@@ -1,18 +1,20 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { caseLines, caseOf } from './case.ts';
 import { saveChange } from './change.ts';
 import type { Config } from './config.ts';
 import { applyReport, disprove, hold, interrupt, intake, linkPullRequests, pending, proven, recover, stopTicket } from './core/engine.ts';
 import { makePolicy, type Policy } from './core/gate.ts';
 import { charge, compact, dayOf, usedBy, usedOn } from './core/limits.ts';
-import { openPullRequests, tokens, type Report, type State, type Ticket, type Usage } from './core/model.ts';
+import { openPullRequests, tokens, type Input, type Report, type State, type Ticket, type Usage } from './core/model.ts';
 import { ProcessError, run } from './process.ts';
 import type { Activity, Executor, TurnResult } from './executor/executor.ts';
 import { learn } from './knowledge/learn.ts';
 import { live, noteFacts, Notes } from './knowledge/notes.ts';
 import { loadProfile, profileFacts, type Profile } from './knowledge/profile.ts';
 import { changes, execIn, runChecks } from './proof/checks.ts';
+import { active, frame, pointFacts } from './proof/points.ts';
 import { prove, type Proof } from './proof/prover.ts';
 import { confined, sandboxFor, type Confine } from './sandbox.ts';
 import { MARKER } from './sources/github.ts';
@@ -284,6 +286,8 @@ export class Runtime {
     let proof: Proof | undefined;
     let judged = false;
     let keep: (() => Promise<void>) | undefined;
+    // What reading the request used, before the worker began.
+    let framed: Usage | undefined;
     try {
       await this.learned(signal);
       const { dir, base } = await this.prepare(ticket);
@@ -302,11 +306,12 @@ export class Runtime {
         else if (full) stop({ why: full, pause: false });
       };
       const did = (activity: Activity) => this.follow(ticket, turn, dir, activity);
+      framed = await this.frame(ticket, turn, dir, inputs, spent);
       const facts = this.facts(ticket, base, await ownRepository(dir));
-      result = await this.executor.run({ ticket, inputs, dir, signal, facts, spent, did });
+      result = await this.executor.run({ ticket, inputs, dir, signal, facts, spent: (usage) => spent(plus(framed, usage)!), did });
       const claim = claimOf(result.reports);
       if (claim && !signal.aborted) {
-        const worked = result.usage;
+        const worked = plus(framed, result.usage);
         proof = await this.prove(ticket, turn, dir, upstream, claim, (usage) => spent(plus(worked, usage)!));
         judged = !signal.aborted;
       }
@@ -321,7 +326,7 @@ export class Runtime {
     this.active.delete(ticket.id);
     // Tokens are counted whatever became of the turn, so no restart or stop gets around a limit.
     // A review is work on the ticket like any other, and is counted with it.
-    const usage = plus(result.usage, proof?.usage);
+    const usage = plus(plus(framed, result.usage), proof?.usage);
     if (usage) {
       ticket.usage = plus(ticket.usage, usage);
       charge(this.state, this.day(), tokens(usage));
@@ -375,6 +380,31 @@ export class Runtime {
   }
 
   /**
+   * Say what the ticket asks for, point by point, whenever a person has said
+   * something new. The worker is told the points and judged against them. A
+   * list that cannot be had never stops the work: it goes on without one, and
+   * the result says so.
+   */
+  private async frame(ticket: Ticket, turn: Active, dir: string, inputs: Input[], spent: (usage: Usage) => void): Promise<Usage | undefined> {
+    const asks = (input: Input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume';
+    const { signal } = turn.abort;
+    if (!this.config.proof.points || !this.executor.consult || !inputs.some(asks) || signal.aborted) return undefined;
+    const read = await frame(this.executor, {
+      dir,
+      signal,
+      spent,
+      messages: ticket.inputs.filter(asks).map(({ from, text }) => ({ from, text })),
+      points: ticket.points,
+      did: (activity) => activity.kind !== 'say' && this.follow(ticket, turn, dir, { ...activity, name: `points:${activity.name}` }),
+    });
+    if (read.points) ticket.points = read.points;
+    const points = active(ticket.points);
+    if (!signal.aborted) this.record(ticket, { kind: 'points', points, ...(read.error && { error: read.error }), usage: read.usage });
+    this.log(read.points ? `${ticket.id}: the request makes ${points.length} point${points.length === 1 ? '' : 's'}` : `${ticket.id}: the request was not split into points: ${read.error}`);
+    return read.usage;
+  }
+
+  /**
    * Establish whether work the worker called ready is ready. Whatever goes
    * wrong in the checking itself is said in the result, never thrown: a fault
    * in stoXastic must not turn finished work into failed work.
@@ -389,9 +419,18 @@ export class Runtime {
       const asked = ticket.inputs.filter((input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume');
       // Without checks in the config, the ones learned from the repository are run.
       const checks = this.config.proof.checks.length ? this.config.proof.checks : (this.profile?.checks ?? []);
+      // A clean copy sits beside the ticket's directory, confined as it is, and may read it to copy from.
+      const copyDir = join(this.config.stateDir, 'work', `_proof-${ticket.name}`);
+      const box = sandboxFor(copyDir, this.config);
+      const copy = this.config.proof.clean ? { dir: copyDir, exec: execIn(copyDir, box && { ...box, readable: [...box.readable, dir] }, this.confine), setup: this.config.executor.setup ?? this.profile?.setup ?? [] } : undefined;
       proof = await prove({ ...this.config.proof, checks }, this.executor, {
         dir,
         exec: execIn(dir, sandboxFor(dir, this.config), this.confine),
+        copy,
+        points: ticket.points,
+        answers: claim.answers,
+        tests: this.profile?.tests,
+        conventions: this.profile?.conventions,
         base: ticket.base,
         upstream,
         proven: ticket.proven,
@@ -405,11 +444,11 @@ export class Runtime {
       });
     } catch (error) {
       this.log(`${ticket.id}: its work could not be checked: ${message(error)}`);
-      proof = { pass: true, checked: [`stoXastic could not check this work: ${message(error)}.`], findings: [], failed: [], checks: [], digest: '' };
+      proof = { pass: true, findings: [], failed: [], checks: [], digest: '', unchecked: message(error) };
     }
     if (proof && !signal.aborted) {
-      const { pass, failed, checks, verdict, unreviewed, usage } = proof;
-      this.record(ticket, { kind: 'proof', pass, round, failed, ms: Date.now() - started, usage, checks, verdict, unreviewed });
+      const { findings: _, digest: __, route: ___, model: ____, ...kept } = proof;
+      this.record(ticket, { kind: 'proof', round, ms: Date.now() - started, ...kept });
       this.log(`${ticket.id}: proof ${proof.pass ? 'passed' : `failed (${proof.failed.join('; ')})`}`);
     }
     return proof;
@@ -419,7 +458,7 @@ export class Runtime {
   private async accept(ticket: Ticket, claim: Report, proof?: Proof): Promise<Report> {
     proven(this.state, ticket.id, proof?.digest || undefined);
     const lines = [claim.summary];
-    if (proof?.checked.length) lines.push(`Checked: ${proof.checked.join(' ')}`);
+    if (proof) lines.push(...caseLines(caseOf(proof, this.config.proof)));
     const source = this.sources.find((candidate) => candidate.name === ticket.source);
     try {
       await source?.promote?.(ticket.branch);
@@ -539,6 +578,7 @@ export class Runtime {
     }
     const prs = ticket.prs.map((pr) => `#${pr.number} (${pr.state}) ${pr.url}`);
     if (prs.length) facts.push(`Pull requests for this ticket: ${prs.join(', ')}`);
+    facts.push(...pointFacts(ticket.points ?? []));
     if (this.profile) facts.push(...profileFacts(this.profile));
     const setup = this.setups.get(ticket.id);
     if (setup) facts.push(setup);
