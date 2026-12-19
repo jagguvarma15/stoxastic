@@ -2,11 +2,12 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from '../config.ts';
 import { tokens } from '../core/model.ts';
+import { diagnose } from '../diagnose.ts';
 import type { Executor } from '../executor/executor.ts';
 import { Runtime } from '../runtime.ts';
 import { sandboxFor } from '../sandbox.ts';
 import { LocalSource } from '../sources/local.ts';
-import { Trace } from '../trace.ts';
+import { Trace, turns } from '../trace.ts';
 import type { Score } from './score.ts';
 import { check, stageCommand, type Task } from './suite.ts';
 
@@ -54,6 +55,7 @@ export async function runTask(task: Task, options: EvalOptions, run = 1): Promis
     turns: events.filter((event) => event.kind === 'end').length,
     tools: events.filter((event) => event.kind === 'tool').length,
     sentBack: events.filter((event) => event.kind === 'proof' && !event.pass).length,
+    trouble: [...new Set(turns(events).flatMap((turn) => diagnose(turn).map((trouble) => trouble.kind)))],
   };
   if (!ticket) return { ...base, pass: false, why: 'the request was not accepted' };
   if (!(task.expect as string[]).includes(outcome)) {
