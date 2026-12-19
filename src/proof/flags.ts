@@ -28,8 +28,8 @@ export function isTest(path: string, patterns: string[] = []): boolean {
   return TESTS.some((shape) => shape.test(path)) || patterns.some((pattern) => matchesGlob(path, pattern));
 }
 
-/** Where a test case begins, in the languages stoXastic meets most. */
-const CASE = /(^|[^\w.])(it|test)\s*\(|^\s*(async\s+)?def test_|^\s*func Test\w*\(|#\[(tokio::)?test\]|@Test\b/;
+/** Where a test case begins, in the languages stoXastic meets most. One that is switched off is still there. */
+const CASE = /(^|[^\w.])(it|test|xit|xtest|fit)(\.(skip|only|todo|fixme))?\s*\(|^\s*(async\s+)?def test_|^\s*func Test\w*\(|#\[(tokio::)?test\]|@Test\b/;
 /** A test switched off, or the rest switched off around one. */
 const OFF = /\b(it|test|describe)\.(skip|only|todo|fixme)\b|(^|[^\w.])(xit|xtest|xdescribe|fit|fdescribe)\s*\(|@pytest\.mark\.(skip|skipif|xfail)|@unittest\.skip|\bpytest\.skip\(|\bt\.Skip(f|Now)?\(|#\[ignore\]|@Disabled\b|@Ignore\b/;
 const SILENCED = /eslint-disable|@ts-(ignore|expect-error|nocheck)|#\s*type:\s*ignore|#\s*noqa\b|\/\/\s*nolint|#\[allow\(|@SuppressWarnings|pylint:\s*disable|rubocop:disable|(istanbul|c8|v8) ignore|pragma: no cover/;
