@@ -1,11 +1,11 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { Dialog } from '@base-ui/react/dialog';
 import { useNavigate } from '@tanstack/react-router';
-import { ChartNoAxesColumn, House, Search } from 'lucide-react';
+import { Inbox, Search } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import type { OverviewView } from './api.ts';
-import { Mark, standing } from './parts.tsx';
-import { inOrder } from './shell.tsx';
+import { Mark } from './parts.tsx';
+import { inOrder, standingOf } from './shell.tsx';
 
 interface Item {
   value: string;
@@ -22,15 +22,14 @@ export default function Palette({ all, onClose }: { all: OverviewView; onClose()
     {
       value: 'Tickets',
       items: inOrder(all).map((row): Item => {
-        const at = standing(row, all.running);
+        const at = standingOf(row, all.running);
         return { value: row.id, label: `${row.id} ${row.title}`, mark: <Mark of={at} />, side: at.label, go: () => void navigate({ to: '/t/$id', params: { id: row.id } }) };
       }),
     },
     {
       value: 'Go to',
       items: [
-        { value: 'home', label: 'Home', mark: <House size={16} aria-hidden />, side: '', go: () => void navigate({ to: '/' }) },
-        { value: 'insights', label: 'Insights', mark: <ChartNoAxesColumn size={16} aria-hidden />, side: '', go: () => void navigate({ to: '/insights' }) },
+        { value: 'queue', label: 'Queue', mark: <Inbox size={16} aria-hidden />, side: '', go: () => void navigate({ to: '/' }) },
       ] satisfies Item[] as Item[],
     },
   ].filter((group) => group.items.length), [all, navigate]);
