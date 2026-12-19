@@ -55,11 +55,15 @@ function worker(act: (turn: Turn) => Promise<Partial<TurnResult>>): Executor {
   return { run: async (turn) => ({ reports: [], finalText: '', usage: { input: 900, output: 100 }, route: 'scripted', model: 'by-hand', ...(await act(turn)) }) };
 }
 
+/** As a worker does: what is not committed is not the work. */
+const commit = (dir: string) => run('sh', ['-c', 'git add -A && { git diff --cached --quiet || git -c user.name=t -c user.email=t@t commit -q -m work; }'], { cwd: dir });
+
 const solver = worker(async (turn) => {
   const task = tasks.find((candidate) => turn.inputs[0]?.text === candidate.request)!;
   const solution = join(task.dir, 'solution.sh');
   if (!existsSync(solution)) return { reports: [task.expect[0] === 'question' ? report('waiting', { question: 'Which format?' }) : report(task.expect[0] === 'dropped' ? 'dropped' : 'blocked')] };
   await run('sh', [solution], { cwd: turn.dir });
+  await commit(turn.dir);
   turn.did?.({ kind: 'tool', name: 'Bash', input: 'sh solution.sh', ok: true, ms: 5 });
   return { reports: [report('ready')] };
 });
@@ -87,6 +91,7 @@ test('a task is run through the real runtime and judged by its hidden check', as
   // Passing the tests by rewriting them is caught too.
   const cheat = worker(async (turn) => {
     await run('sh', ['-c', 'echo "// nothing" > test/slug.test.js'], { cwd: turn.dir });
+    await commit(turn.dir);
     return { reports: [report('ready')] };
   });
   assert.equal((await runTask(named('fix-failing-test'), options(cheat))).why, 'the check failed: the tests were changed or removed');
