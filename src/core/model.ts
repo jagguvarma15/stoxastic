@@ -131,6 +131,11 @@ export interface Ticket {
   proofRounds?: number;
   /** Names the change that last passed its proof, so the same change is not proven twice. */
   proven?: string;
+  /**
+   * What a person was last told is ready: the worker's summary, and how the
+   * case for it stands. `standing` is absent when there was nothing to prove.
+   */
+  result?: { summary: string; standing?: 'proven' | 'check'; toCheck?: number };
   /** What the ticket asks for, point by point. Absent when no session could say. */
   points?: Array<{ id: string; text: string; dropped?: true }>;
   running: boolean;
