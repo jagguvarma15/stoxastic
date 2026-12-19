@@ -47,6 +47,8 @@ test('tests that were removed or switched off are flagged, and tests that were o
   const off = ["+test.skip('adds', () => {});", "+  it.only('carries', () => {});", '+xit("x", () => {});', '+@pytest.mark.skip(reason="later")', '+  t.Skip("flaky")', '+#[ignore]', '+@Disabled'];
   assert.deepEqual(flags(file('tests/a.test.ts', [' // kept', ...off])), [{ kind: 'test-skipped', file: 'tests/a.test.ts', line: 11, what: '7 tests were skipped or narrowed in tests/a.test.ts.' }]);
   assert.deepEqual(flags(file('src/skip.ts', ["+export const skip = (list) => list.skip('a');"])), [], 'a word in source is not a switched-off test');
+  // A test switched off where it stands is skipped, and not also removed.
+  assert.deepEqual(flags(file('tests/a.test.ts', ["-test('adds', () => {", "+test.skip('adds', () => {"])), [{ kind: 'test-skipped', file: 'tests/a.test.ts', line: 10, what: '1 test was skipped or narrowed in tests/a.test.ts.' }]);
 });
 
 test('what weakens the checks is flagged: their own files, and warnings silenced in the code', () => {
@@ -67,6 +69,6 @@ test('a new or changed dependency is flagged, by manifest or by lockfile', () =>
 });
 
 test('flags are numbered in the order of the change, one for each kind in a file', () => {
-  const found = flag(parse([file('src/a.ts', ['+// @ts-ignore', '+// @ts-ignore']), file('tests/a.test.ts', ["+test.skip('a', () => {});", "-test('b', () => {});", '+// eslint-disable-line'])].join('\n')));
+  const found = flag(parse([file('src/a.ts', ['+// @ts-ignore', '+// @ts-ignore']), file('tests/a.test.ts', ["+test.skip('a', () => {});", "-test('b', () => {});", "-test('c', () => {});", '+// eslint-disable-line'])].join('\n')));
   assert.deepEqual(found.map((each) => [each.id, each.kind, each.file]), [['F1', 'silenced', 'src/a.ts'], ['F2', 'test-removed', 'tests/a.test.ts'], ['F3', 'test-skipped', 'tests/a.test.ts'], ['F4', 'silenced', 'tests/a.test.ts']]);
 });
