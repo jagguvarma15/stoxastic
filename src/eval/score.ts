@@ -16,6 +16,8 @@ export interface Score {
   tools: number;
   /** How many times stoXastic sent the work back because it failed its proof. Absent in results from before proof existed. */
   sentBack?: number;
+  /** The kinds of thing that went wrong in its turns, as `diagnose` names them. Absent in older results. */
+  trouble?: string[];
 }
 
 /** One run of the suite. */
@@ -35,7 +37,7 @@ export function renderResults(results: Results): string {
     ['Task', 'Result', 'Outcome', 'Tokens', 'Time', 'Turns', 'Tools', 'Sent back'],
     ...scores.map((score) => [score.task, score.pass ? 'pass' : 'FAIL', score.outcome, compact(score.tokens), span(score.ms), String(score.turns), String(score.tools), String(score.sentBack ?? '-')]),
   ];
-  const failures = scores.filter((score) => !score.pass && score.why).map((score) => `  ${score.task}: ${score.why}`);
+  const failures = scores.filter((score) => !score.pass && score.why).map((score) => `  ${score.task}: ${score.why}${score.trouble?.length ? ` (went wrong: ${score.trouble.join(', ')})` : ''}`);
   return [
     `Model: ${results.models.join(', then ')}`,
     '',
@@ -47,11 +49,11 @@ export function renderResults(results: Results): string {
 }
 
 /** The share of a task's runs that passed, for results that repeat tasks. */
-function rates(results: Results): Map<string, { rate: number; tokens: number }> {
-  const out = new Map<string, { rate: number; tokens: number }>();
+function rates(results: Results): Map<string, { rate: number; tokens: number; trouble: string[] }> {
+  const out = new Map<string, { rate: number; tokens: number; trouble: string[] }>();
   for (const task of new Set(results.scores.map((score) => score.task))) {
     const runs = results.scores.filter((score) => score.task === task);
-    out.set(task, { rate: passed(runs) / runs.length, tokens: total(runs, 'tokens') / runs.length });
+    out.set(task, { rate: passed(runs) / runs.length, tokens: total(runs, 'tokens') / runs.length, trouble: [...new Set(runs.flatMap((run) => run.trouble ?? []))] });
   }
   return out;
 }
@@ -68,14 +70,14 @@ export function renderComparison(before: Results, after: Results): string {
     const b = now.get(task)!;
     const change = b.rate > a.rate ? 'better' : b.rate < a.rate ? 'WORSE' : 'same';
     const cost = a.tokens ? `${b.tokens >= a.tokens ? '+' : ''}${Math.round((100 * (b.tokens - a.tokens)) / a.tokens)}%` : '-';
-    return [task, percent(a.rate), percent(b.rate), change, cost];
+    return [task, percent(a.rate), percent(b.rate), change, cost, b.trouble.join(', ') || '-'];
   });
   const mean = (side: Map<string, { rate: number }>) => (shared.length ? shared.reduce((sum, task) => sum + side.get(task)!.rate, 0) / shared.length : 0);
   return [
     `Before: ${before.models.join(', then ')}  (${before.at})`,
     `After:  ${after.models.join(', then ')}  (${after.at})`,
     '',
-    align([['Task', 'Before', 'After', 'Change', 'Tokens'], ...rows]),
+    align([['Task', 'Before', 'After', 'Change', 'Tokens', 'Went wrong'], ...rows]),
     '',
     `Passed: ${percent(mean(was))} before, ${percent(mean(now))} after, over the ${shared.length} tasks both ran.`,
   ].join('\n');
