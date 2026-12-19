@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parse } from '../src/proof/diff.ts';
-import { flag, isTest } from '../src/proof/flags.ts';
+import { flag, isTest, partOf } from '../src/proof/flags.ts';
 
 /** A diff of one file, as git writes it. Lines begin with a space, + or -. */
 const file = (name: string, lines: string[], how: 'changed' | 'created' | 'deleted' = 'changed') => {
@@ -34,6 +34,8 @@ test('a test file is known by where it is and what it is called', () => {
   for (const path of ['src/total.ts', 'src/contest/a.ts', 'latest.js', 'src/testing.ts', 'docs/test.md']) assert.equal(isTest(path), false, path);
   assert.equal(isTest('checks/total.check.js', ['checks/**']), true, 'and by what the repository says its tests are');
   assert.equal(isTest('src/total.js', ['checks/**']), false);
+  // A change is read in three parts: its tests, what says how it is checked and what it depends on, and the rest.
+  assert.deepEqual(['tests/a.test.ts', 'checks/a.js', '.github/workflows/ci.yml', 'package.json', 'web/package.json', 'go.sum', 'tsconfig.json', 'src/package.ts', 'README.md'].map((path) => partOf(path, ['checks/**'])), ['tests', 'tests', 'checks', 'checks', 'checks', 'checks', 'checks', 'source', 'source']);
 });
 
 test('tests that were removed or switched off are flagged, and tests that were only rewritten are not', () => {

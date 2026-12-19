@@ -71,11 +71,11 @@ test('everything that rests on less is listed for the person, each once', () => 
 test('what could not be had is said, and what was switched off is not reported as missing', () => {
   const bare: Evidence = { checks: [], tests: { files: [], source: true } };
   assert.deepEqual(caseOf(bare).toCheck, ['No check command is configured, so nothing was run.', 'No test was added or changed.', 'The request was not split into points, so the work was not checked point by point.']);
-  assert.deepEqual(caseOf(bare, { review: false, points: false }).toCheck, ['No check command is configured, so nothing was run.', 'No test was added or changed.', 'No second session reviewed the change: reviews are switched off.']);
-  assert.deepEqual(caseOf({ ...bare, unreviewed: 'the session ended with error_max_turns' }, { review: true, points: false }).toCheck.at(-1), 'The change was not reviewed: the session ended with error_max_turns.');
+  assert.deepEqual(caseOf({ ...bare, wanted: { review: false, points: false } }).toCheck, ['No check command is configured, so nothing was run.', 'No test was added or changed.', 'No second session reviewed the change: reviews are switched off.']);
+  assert.deepEqual(caseOf({ ...bare, unreviewed: 'the session ended with error_max_turns', wanted: { review: true, points: false } }).toCheck.at(-1), 'The change was not reviewed: the session ended with error_max_turns.');
   // A fault in stoXastic itself is the one thing to say.
   const broken = caseOf({ checks: [], unchecked: 'git is not installed' });
   assert.deepEqual([broken.standing, broken.toCheck, caseLines(broken)], ['check', ['stoXastic could not check this work: git is not installed.'], ['Check 1 thing yourself:\n- stoXastic could not check this work: git is not installed.']]);
   // Only tests changed, or nothing but a check to run: there is no missing test to speak of.
-  assert.deepEqual(caseOf({ checks: [check('npm test')], clean: true, tests: { files: ['a.test.js'], source: false } }, { review: false, points: false }).toCheck, ['No second session reviewed the change: reviews are switched off.']);
+  assert.deepEqual(caseOf({ checks: [check('npm test')], clean: true, tests: { files: ['a.test.js'], source: false }, wanted: { review: false, points: false } }).toCheck, ['No second session reviewed the change: reviews are switched off.']);
 });

@@ -163,7 +163,7 @@ test('proof joins the three: no secret, the checks pass, and a review finds noth
   const proof = (await prove({ ...settings, checks: ['node -e "import(\'./total.js\').then(m => process.exit(m.total(3, 1) === 2 ? 0 : 1))"'] }, executor, await job(dir)))!;
   assert.equal(proof.pass, true);
   assert.deepEqual(proof.findings, []);
-  const found = caseOf(proof, { review: true, points: false });
+  const found = caseOf({ ...proof, wanted: { review: true, points: false } });
   assert.match(found.established[0]!, /^`node -e .*` passed\.$/);
   assert.equal(found.established[1], 'A second session reviewed the change and found nothing that must be fixed.');
   assert.deepEqual([found.standing, found.toCheck], ['check', ['No test was added or changed.', 'The reviewer suggests: total.js:1: Rename it to difference.']]);
@@ -269,6 +269,7 @@ test('work called ready is sent back until it passes, and a person hears only of
   assert.equal(ticket.state, 'ended');
   assert.equal(ticket.proofRounds, undefined);
   assert.deepEqual(ticket.reports.map((item) => item.kind), ['progress', 'ready']);
+  assert.deepEqual(ticket.result, { summary: 'Now it subtracts.', standing: 'check', toCheck: 1 });
   // The review's tokens are the ticket's.
   assert.equal(tokens(ticket.usage), 1100 + 1100 + 750);
   // A pull request is taken out of draft once, when the work is proven.
@@ -511,7 +512,7 @@ test('committed work is checked on a clean copy, and its tests are tried against
   assert.deepEqual([proof.clean, proof.without, proof.tests], [true, { tests: ['total.test.js'], outcome: 'failed', command: TESTS }, { files: ['total.test.js'], source: true }]);
   assert.deepEqual(proof.checks.map((check) => [check.command, check.ok, check.setup ?? false]), [['echo 1 > .ready', true, true], [TESTS, true, false]]);
   assert.match(executor.reviews[0]!.prompt, /<checks>\n- `node total\.test\.js`: passed\nThey were run on a clean copy of what was committed\.\n<\/checks>\n\n<tests>\nThe tests this change adds or changes \(total\.test\.js\) were run against the code as it was before the change, and `node total\.test\.js` failed there, as tests of a change should\.\n<\/tests>/);
-  assert.equal(caseOf(proof, { review: true, points: false }).standing, 'proven');
+  assert.equal(caseOf({ ...proof, wanted: { review: true, points: false } }).standing, 'proven');
 
   // A check that failed before the change too says nothing about the change, and is not the worker's to fix.
   executor.verdicts.push({ ...pass });
@@ -550,6 +551,8 @@ test('the request is split into points before the work starts, and the person is
   ]);
   const ticket = runtime.state.tickets.T1!;
   assert.deepEqual(ticket.points, [{ id: 'P1', text: 'total subtracts.' }]);
+  // What the person was told is kept on the ticket, apart from the worker's own words.
+  assert.deepEqual(ticket.result, { summary: 'Subtracts.', standing: 'proven', toCheck: 0 });
   assert.equal(tokens(ticket.usage), 320 + 1100 + 750, 'reading the request is counted with the work');
   assert.equal(existsSync(join(stateDir, 'work', `_proof-${ticket.name}`)), false, 'the clean copy is gone');
 
@@ -558,6 +561,7 @@ test('the request is split into points before the work starts, and the person is
   const proof = trace.find((event) => event.kind === 'proof');
   assert.deepEqual(proof?.kind === 'proof' && [proof.pass, proof.clean, proof.without?.outcome, proof.points?.[0]?.met, proof.points?.[0]?.how], [true, true, 'failed', 'yes', 'total.test.js fails on the old code.']);
   assert.doesNotMatch(JSON.stringify(proof), /"digest"|"route"/, 'what only the runtime needs is not kept');
+  assert.deepEqual(proof?.kind === 'proof' && proof.wanted, { review: true, points: true }, 'the evidence says what the config asked for');
 });
 
 test('points follow the conversation: a new message from a person updates them, and one that cannot be read stops nothing', async () => {
