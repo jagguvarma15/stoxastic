@@ -2,9 +2,11 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { join } from 'node:path';
 import { compact } from './core/limits.ts';
 import type { Ticket, Usage } from './core/model.ts';
+import { diagnose } from './diagnose.ts';
 import type { Activity } from './executor/executor.ts';
 import type { Checked } from './proof/checks.ts';
 import type { Verdict } from './proof/review.ts';
+import { telling } from './process.ts';
 import { span } from './span.ts';
 import { modelStats } from './stats.ts';
 
@@ -68,7 +70,7 @@ export function turns(events: Traced[]): Traced[][] {
   return out;
 }
 
-/** One ticket's work as a timeline: each turn, and each tool it called. */
+/** One ticket's work as a timeline: each turn, each tool it called, and what went wrong in it. */
 export function renderTrace(ticket: Ticket, events: Traced[]): string {
   const state = ticket.state === 'ended' ? `ended: ${ticket.end?.reason}` : ticket.held ? 'paused' : 'open';
   const out = [`${ticket.id}  ${ticket.title}`, `    ${ticket.threads[0]}  ·  ${state}  ·  ${used(ticket.usage)}`];
@@ -81,10 +83,11 @@ export function renderTrace(ticket: Ticket, events: Traced[]): string {
     for (const event of turn) {
       if (event.kind === 'say') out.push(`    "${event.text.replace(/\s+/g, ' ')}"`);
       if (event.kind === 'tool') out.push(`  ${event.ok ? ' ' : '✗'} ${event.name.padEnd(width)}  ${event.input}  (${span(event.ms)})`);
+      if (event.kind === 'tool' && event.output) out.push(`    ${' '.repeat(width)}  ${telling(event.output)}`);
       if (event.kind === 'proof') out.push(`  Proof ${event.pass ? 'passed' : `failed (round ${event.round}): ${event.failed.join('; ')}`}  (${span(event.ms)}${event.usage ? `, ${used(event.usage)}` : ''})`);
-      if (event.kind === 'stop') out.push(`  Stopped: ${event.why}`);
-      if (event.kind === 'end' && event.error) out.push(`  Error: ${event.error}`);
     }
+    const wrong = diagnose(turn);
+    if (wrong.length) out.push('  What went wrong', ...wrong.map((trouble) => `    ${trouble.what}`));
   }
   return out.join('\n');
 }
