@@ -21,10 +21,20 @@ interface Block {
   text?: string;
   tool_use_id?: string;
   is_error?: boolean;
+  content?: unknown;
 }
 
 /** The most of one message that is kept. A worker's running account is a sentence or two. */
 const MOST_SAID = 2000;
+
+/** The most of a failed call's output that is kept: its end, where a command says what went wrong. */
+const MOST_PRINTED = 1500;
+
+/** What a tool result printed, as text. A result is a string, or parts of which some are text. */
+function printed(content: unknown): string {
+  const parts = Array.isArray(content) ? (content as Block[]).filter((part) => part?.type === 'text').map((part) => part.text ?? '') : [typeof content === 'string' ? content : ''];
+  return parts.join('').trim().slice(-MOST_PRINTED);
+}
 
 /**
  * Follows a session's messages and returns what the session did: what it
@@ -65,7 +75,9 @@ export class Calls {
       if (!started) continue;
       this.open.delete(started.id);
       const { at, ...call } = started;
-      did.push({ kind: 'tool', ...call, ok: !block.is_error, ms: this.now() - at });
+      // What worked is in the worker's own account. What failed is kept, for whoever asks why.
+      const output = block.is_error ? printed(block.content) : '';
+      did.push({ kind: 'tool', ...call, ok: !block.is_error, ms: this.now() - at, ...(output && { output }) });
     }
     return did;
   }
