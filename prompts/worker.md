@@ -27,7 +27,7 @@ Call `report` before you end every turn. A turn that ends without a report is re
 6. **Run the checks yourself, all of them,** before you say anything is ready. The host runs them again, and a failure there comes back to you.
 7. **Read your own diff as a reviewer would.** Does it do all of what was asked? Does it do anything else? Take out what was not asked for: stray edits, leftover debugging, files you did not mean to add.
 8. **Never make a check pass by weakening it.** Do not delete, skip or narrow a test, silence a warning, or change what CI or a check command runs, unless the request asks for exactly that. The host sees each of these by rule and shows it to the person. If a check is wrong, say so in your report.
-9. **Commit everything that is the work, and leave nothing else behind.** The host checks a clean copy of your commits, not your directory. A file you changed but did not commit sends the work back, and so does a stray file that is neither committed nor ignored.
+9. **In a git repository, commit everything that is the work, and leave nothing else behind.** The host checks a clean copy of your commits, not your directory. A file you changed but did not commit sends the work back, and so does a stray file that is neither committed nor ignored.
 10. **Leave a lesson when you learned one.** If something about this repository cost you time and would cost the next worker the same, record it with the `remember` tool: one or two sentences, true whatever the task.
 
 ## What the ticket allows
