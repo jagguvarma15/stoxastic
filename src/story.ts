@@ -3,9 +3,7 @@
 // any of it, so it costs nothing and says nothing that did not happen.
 
 import { headline } from './core/headline.ts';
-import { compact } from './core/limits.ts';
-import { stage, tokens, type Report, type Ticket, type Usage } from './core/model.ts';
-import { span } from './span.ts';
+import type { Report, Ticket, Usage } from './core/model.ts';
 import { turns, type Traced } from './trace.ts';
 
 /** One tool call. Without `ms` it is running, or was cut off. */
@@ -265,80 +263,4 @@ export function now(story: Turn[]): Now | undefined {
     call: step?.calls.findLast((call) => call.ms === undefined),
     spent: all.findLast((call) => call.spent !== undefined)?.spent,
   };
-}
-
-/** One station on the way from a request to its result. */
-export interface Station {
-  label: string;
-  /** done; now: it is here; stuck: it stands still here; back: it was here and was sent back; ahead: not there yet. */
-  at: 'done' | 'now' | 'stuck' | 'back' | 'ahead';
-  note?: string;
-}
-
-const STUCK: Partial<Record<ReturnType<typeof stage>, string>> = { paused: 'paused', 'needs-answer': 'has a question', blocked: 'blocked', failed: 'failed' };
-const ENDED = { merged: 'Merged', completed: 'Done', stopped: 'Stopped', closed: 'Closed', dropped: 'Dropped' };
-
-/** Where a ticket stands on its way. A station it never came by is left out. */
-export function route(ticket: Ticket, story: Turn[]): Station[] {
-  const at = stage(ticket);
-  const proofs = story.flatMap((turn) => turn.steps.flatMap((step) => (step.proof ? [step.proof] : [])));
-  const proof = proofs.at(-1);
-  const back = proofs.filter((each) => !each.pass).length;
-  const sentBack = back ? `sent back${times(back) || ' once'}` : undefined;
-  const checking = now(story)?.checking ?? false;
-  const busy = at === 'working' || at === 'queued';
-  const settled = at === 'ended' || at === 'review';
-
-  const stations: Station[] = [{ label: 'Asked', at: 'done' }];
-  if (STUCK[at]) stations.push({ label: 'Working', at: 'stuck', note: STUCK[at] });
-  else if (at === 'queued') stations.push({ label: 'Working', at: 'now', note: 'about to start' });
-  else stations.push({ label: 'Working', at: at === 'working' && !checking ? 'now' : at === 'ended' && !story.length ? 'ahead' : 'done' });
-
-  if (checking) stations.push({ label: 'Proof', at: 'now', note: sentBack });
-  else if (proof && !proof.pass) stations.push({ label: 'Proof', at: 'back', note: sentBack });
-  else if (proof && !busy) stations.push({ label: 'Proof', at: 'done', note: sentBack && `${sentBack}, then passed` });
-  else if (!settled) stations.push({ label: 'Proof', at: 'ahead' });
-
-  const reviewed = ticket.prs.length > 0;
-  if (at === 'review') stations.push({ label: 'Review', at: 'now', note: 'with you' });
-  else if (reviewed || (ticket.source === 'github' && !settled)) stations.push({ label: 'Review', at: ticket.end?.reason === 'merged' ? 'done' : 'ahead' });
-
-  if (ticket.end) stations.push({ label: ENDED[ticket.end.reason], at: ticket.end.reason === 'merged' || ticket.end.reason === 'completed' ? 'done' : 'stuck' });
-  else stations.push({ label: ticket.source === 'github' ? 'Merged' : 'Done', at: 'ahead' });
-  // Work that ended by a person's word did not reach what was still ahead.
-  return ticket.end ? stations.filter((station) => station.at !== 'ahead') : stations;
-}
-
-const quote = (text: string) => text.trim().split('\n').map((line) => `> ${line}`.trimEnd()).join('\n');
-
-/** A ticket's whole story as Markdown, to hand to somebody who was not there. */
-export function writeUp(ticket: Ticket, story: Turn[]): string {
-  const request = ticket.inputs.find((input) => input.kind === 'request') ?? ticket.inputs[0];
-  const last = ticket.reports.findLast((report) => report.kind !== 'progress') ?? ticket.reports.at(-1);
-  const steps = story.flatMap((turn) => turn.steps);
-  const out = [`# ${ticket.id}: ${ticket.title}`, '', `Asked by ${ticket.mandate.actor}:`, '', quote(request?.text ?? ticket.title)];
-
-  const where = ticket.end ? ENDED[ticket.end.reason] : { paused: 'Paused', 'needs-answer': 'Waiting for an answer', blocked: 'Blocked', failed: 'Failed', review: 'Ready for review', queued: 'About to start', working: 'In progress', idle: 'Waiting on an event', ended: 'Ended' }[stage(ticket)];
-  out.push('', '## Result', '', `**${where}.** ${last?.question ?? last?.summary ?? ''}`.trim());
-  for (const pr of ticket.prs) out.push('', `Pull request: ${pr.url} (${pr.state})`);
-
-  const work = steps.filter((step) => step.kind === 'work');
-  if (work.length) out.push('', '## What was done', '', ...work.map((step, index) => `${index + 1}. ${step.title}${step.summary ? ` _(${step.summary})_` : ''}`));
-
-  const proofs = steps.flatMap((step) => (step.proof ? [step.proof] : []));
-  if (proofs.length) out.push('', '## What was checked');
-  for (const proof of proofs) {
-    out.push('', `Round ${proof.round}: ${proof.pass ? 'passed' : 'sent back'}`, '');
-    for (const check of proof.checks ?? []) out.push(`- \`${check.command}\` ${check.ok ? 'passed' : 'failed'} (${span(check.ms)})`);
-    if (proof.verdict) out.push(`- Review: ${proof.verdict.summary}`, ...proof.verdict.findings.map((found) => `  - ${found.severity}${found.where ? `, ${found.where}` : ''}: ${found.what}`));
-    if (proof.unreviewed) out.push(`- Not reviewed: ${proof.unreviewed}`);
-    if (!proof.checks) out.push(...proof.failed.map((what) => `- ${what}`));
-  }
-
-  if (story.length) {
-    const models = [...new Set(story.map((turn) => turn.model).filter(Boolean))].join(', ');
-    const ms = story.reduce((sum, turn) => sum + (turn.ms ?? 0), 0);
-    out.push('', '## Cost', '', `${some(story.length, 'turn')}, ${span(ms)}, ${compact(tokens(ticket.usage))} tokens${models ? `, ${models}` : ''}`);
-  }
-  return `${out.join('\n')}\n`;
 }
