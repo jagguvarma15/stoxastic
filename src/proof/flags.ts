@@ -51,6 +51,12 @@ const LOCKS = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lo
 /** A line of package.json that names a package and where it comes from. */
 const PACKAGE = /^\s*"(?!version")[^"]+"\s*:\s*"(\^|~|>=?|<=?|\*|\d|npm:|git|file:|link:|workspace:|https?:|latest")/;
 
+/** What a changed file is to a person reading the change: its tests, what says how it is checked and what it depends on, or the rest. */
+export function partOf(path: string, patterns: string[] = []): 'tests' | 'checks' | 'source' {
+  if (isTest(path, patterns)) return 'tests';
+  return CHECKS.some((shape) => shape.test(path)) || MANIFESTS.test(path) || LOCKS.test(path) || /(^|\/)package\.json$/.test(path) ? 'checks' : 'source';
+}
+
 const some = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const first = (lines: Line[], shape: RegExp) => lines.find((each) => shape.test(each.text))?.line;
 const count = (lines: Line[], shape: RegExp) => lines.filter((each) => shape.test(each.text)).length;
