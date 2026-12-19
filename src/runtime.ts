@@ -456,9 +456,12 @@ export class Runtime {
 
   /** The claim of ready, as a person will read it: with what was checked, and with its pull request out of draft. */
   private async accept(ticket: Ticket, claim: Report, proof?: Proof): Promise<Report> {
-    proven(this.state, ticket.id, proof?.digest || undefined);
+    const found = proof && caseOf(proof);
+    // A change that passed before is not proven again, and stands as it stood.
+    const { standing, toCheck } = found ? { standing: found.standing, toCheck: found.toCheck.length } : (ticket.result ?? {});
+    proven(this.state, ticket.id, proof?.digest || undefined, { summary: claim.summary, ...(standing && { standing, toCheck }) });
     const lines = [claim.summary];
-    if (proof) lines.push(...caseLines(caseOf(proof, this.config.proof)));
+    if (found) lines.push(...caseLines(found));
     const source = this.sources.find((candidate) => candidate.name === ticket.source);
     try {
       await source?.promote?.(ticket.branch);
