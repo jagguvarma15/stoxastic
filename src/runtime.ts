@@ -179,7 +179,8 @@ export class Runtime {
 
   /** Add what a session said or did to the trace, with files named from the ticket's own directory. */
   private follow(ticket: Ticket, turn: Active, dir: string, activity: Activity): void {
-    const told = activity.kind === 'say' ? activity : { ...activity, input: activity.input.replaceAll(`${dir}/`, '') };
+    const short = (text: string) => text.replaceAll(`${dir}/`, '');
+    const told = activity.kind === 'say' ? activity : { ...activity, input: short(activity.input), ...(activity.kind === 'tool' && activity.output && { output: short(activity.output) }) };
     this.record(ticket, { ...told, ...(activity.kind === 'tool' && turn.spent > 0 && { spent: turn.spent }) });
   }
 
