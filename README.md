@@ -96,30 +96,61 @@ stoXastic reads, comments and opens pull requests through the `gh` CLI, as whate
 
 ### Proof before ready
 
-A worker saying its work is ready is a claim. stoXastic checks the claim itself, and a person hears "ready" only when it holds:
+A worker saying its work is ready is a claim. stoXastic checks the claim itself, and a person hears "ready" only when it holds. What you are then told is a case: what was established, and what is left for you to check.
 
-1. **No secret is in the change.** The lines the change adds are searched for the shapes of keys (private keys, AWS, GitHub, Anthropic, OpenAI, Stripe, Slack and Google keys) and for the values of stoXastic's own keys.
-2. **The checks pass when stoXastic runs them.** `proof.checks` lists commands, such as `["npm run check"]`. stoXastic runs each in the ticket's directory, inside [the sandbox](#the-sandbox).
-3. **A second session finds nothing that must be fixed.** A fresh session, which has seen none of the work, is given the request, the change and the check results. It can read the directory. It has no shell and no tool that writes. It judges whether the change does what was asked and all of it, does anything that was not asked, is correct, and is tested. Only a finding it marks `must-fix` sends the work back; what it marks `should-fix` is passed on to you.
+**Before the work starts, the request becomes a list of points.** A fresh read-only session, on the reviewer's model, splits what you wrote into points a reviewer can verify: `P1`, `P2` and so on. It runs again when you say something new on the thread. A point keeps its id, a new one is added, and one you withdrew is marked. The worker is told the points, and they are what its work is judged against. The worker does not write them.
 
-When something fails, the worker gets the findings back in the same session, and nobody is told. When all of it holds, the message says what was checked:
+**When the worker says ready, stoXastic goes through these in order.** The first that fails sends the work back, except where it says otherwise:
+
+1. **Every point is answered.** The `ready` report must say, for each point, how it was met and what shows it. A report that passes over one goes back by rule, before anything is run or paid for.
+2. **No secret is in the change.** The lines the change adds are searched for the shapes of keys (private keys, AWS, GitHub, Anthropic, OpenAI, Stripe, Slack and Google keys) and for the values of stoXastic's own keys.
+3. **Everything is committed.** What you would merge is what is committed, so a file that is changed or new and in no commit sends the work back.
+4. **The checks pass on a clean copy.** `proof.checks` lists commands, such as `["npm run check"]`. stoXastic makes an empty repository beside the ticket's directory, fetches the worker's commits into it inside [the sandbox](#the-sandbox), runs the setup commands, and runs each check there. Nothing left over in the worker's directory can make a check pass, and nothing in the worker's git settings runs outside the sandbox.
+   - **A check that fails is run once more.** If it passes the second time it is recorded as flaky. That is not held against the work, and you are told.
+   - **A check that still fails is run on the commit the work started from.** If it failed there too, it says nothing about the change. The work is not sent back for it, and you are told stoXastic cannot vouch for that check.
+5. **The new tests fail without the change.** When the change touches tests and other code, and every check passed, stoXastic puts the code back to where the work started, keeps the tests as they are now, and runs the checks again. They should fail. If they pass, the tests do not show that the change works. The reviewer and you are told. It does not send the work back by itself.
+6. **Anything that weakens a check is flagged.** By rule, with no model, the change is searched for: a test file deleted or test cases removed; a test skipped or narrowed with `only`; a file that says what is checked (CI workflows, `package.json` scripts, lint, type and test configuration); a warning silenced (`eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `//nolint` and the like); and a dependency added or changed. A flag is not a verdict, because a request can ask for any of these.
+7. **A second session reviews the change.** A fresh session, which has seen none of the work, is given the request, the points with the worker's answers, the change, the check results, the result of step 5, the flags, and [the repository's conventions](#what-stoxastic-knows-about-a-repository). It can read the directory. It has no shell and no tool that writes. It judges five things: does the change do what was asked and all of it, does it do anything that was not asked, is it correct, is it tested, and can the next person maintain it.
+   - **It rules on each point:** met, not met, or could not confirm, and names the test that shows it. "Not met" sends the work back.
+   - **It rules on each flag:** asked for by the request, or not. "Not asked for" sends the work back.
+   - Only a finding it marks `must-fix` sends the work back. What it marks `should-fix` is passed on to you.
+
+When something fails, the worker gets the findings back in the same session, and nobody is told. When all of it holds, the message states the case:
 
 ```
 T1 is ready: The login test no longer depends on the clock.
-Checked: `npm run check` passed. A second session reviewed the change and found nothing that must be fixed.
+Proven: `npm run check` passed on a clean copy of the commits. The change's tests fail on the code as it was before (`npm run check`), and pass with the change. A second session confirmed all 2 points, 1 by a test that fails without the change. A second session reviewed the change and found nothing that must be fixed.
 https://github.com/acme/app/pull/12
 ```
 
+The first line of the case is `Proven:` only when nothing rests on less than full evidence. Otherwise it is `Checked:`, followed by a list of what to check yourself:
+
+```
+T2 is ready: count(cart) returns the number of items.
+Checked: A second session confirmed 1 of 2 points. A second session reviewed the change and found nothing that must be fixed.
+Check 3 things yourself:
+- `npm test` fails, and failed before this change too, so it says nothing about the change.
+- P2 could not be confirmed: It has tests. The suite does not pass, so I could not see them run.
+- package.json changed what the project depends on. The reviewer judged that the request asks for it: The request names the library.
+```
+
+Everything that rests on less than full evidence is in that list: a flaky check, a check that already failed, checks that did not run on a clean copy, tests that pass without the change, no test at all, a point the reviewer could not confirm or that rests on the worker's word, every flag with its ruling, the reviewer's suggestions, and a review or a list of points that could not be had.
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `proof.checks` | `[]` | Commands that must pass. With none, nothing is run, and the scan and the review are the whole proof |
+| `proof.checks` | `[]` | Commands that must pass. With none, nothing is run |
+| `proof.clean` | `true` | Whether the checks run on a clean copy of the commits. With `false` they run in the worker's directory, uncommitted files are not looked for, and step 5 is skipped |
+| `proof.points` | `true` | Whether a fresh session splits each request into points |
 | `proof.review` | `true` | Whether a second session reviews the change |
 | `proof.rounds` | 3 | How many times in a row work may fail before you are told it is blocked, with what still fails. Your reply starts a new count |
 | `proof.checkMinutes` | 15 | How long one check command may run |
 
 - **A worker cannot promote its own work.** It opens its pull request as a draft, and `gh pr ready` is denied to it. stoXastic takes the pull request out of draft when the proof passes.
-- **A review that cannot be had does not block the work, and is never passed off as one.** If the reviewing session fails twice, the message says `The change was not reviewed`, and why.
-- **The review counts toward the limits**, in time and in tokens. A change that has passed is not proven again until it changes.
+- **What cannot be had does not block the work, and is never passed off as done.** If the reviewing session fails twice, the case says `The change was not reviewed`, and why. If the request could not be split into points, the work goes on without them and the case says so. If the clean copy cannot be made, the checks run in the worker's directory and the case says so.
+- **A directory that is not a git repository of its own has no commits to copy.** Its checks run in the directory, as with `proof.clean` off.
+- **Tests are found by their names**: under `test/`, `tests/`, `spec/` or `__tests__/`, or named `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.*` and the like. [The survey](#learning-it) adds the repository's own patterns when its tests are named otherwise.
+- **The proof costs tokens and time.** Reading the request and the longer review add about 20k to 40k tokens to a ticket. The clean copy runs the setup again, and a check can run up to three more times. All of it counts toward [the limits](#limits). A change that has passed is not proven again until it changes.
+- **What the proof cannot tell.** A check command that fails before the change and after it is marked as already failing, even if the change added a failure of its own to it. That is why it is in your list. Keep the check commands green on the default branch, and split a long one into several, so each can be vouched for.
 - **The reviewer is a model too.** It catches what a fresh reader catches; it is not a guarantee. Give it [a model of its own](#a-model-for-each-kind-of-session), different from the worker's. Set `proof.checks`: a test that fails is worth more than a review that passes.
 
 ### Limits
@@ -180,7 +211,7 @@ A worker that starts cold spends its first turn finding out how the repository i
 bin/stoxastic.js learn
 ```
 
-1. A read-only session surveys a fresh worktree of the default branch: the README, the manifests, the task files, the CI workflows. It answers with a summary, the layout, the setup commands, the check commands, the conventions and the hazards.
+1. A read-only session surveys a fresh worktree of the default branch: the README, the manifests, the task files, the CI workflows. It answers with a summary, the layout, the setup commands, the check commands, where the tests are when their names would not tell, the conventions and the hazards.
 2. **stoXastic then runs every setup and check command it proposed, on that fresh worktree, inside [the sandbox](#the-sandbox), and keeps only the ones that pass.** A command the survey invented, or one a README planted, is thrown away, and `stoxastic learn` shows it under "Proposed, but did not pass".
 3. The result is saved in `.stoxastic/knowledge/repo.json`. Edit it by hand if you know better. `stoxastic learn --show` prints it.
 
@@ -190,7 +221,7 @@ What is learned is used three ways:
 
 - **Each turn starts with it**: the summary, layout, conventions and hazards.
 - **Each new ticket directory is set up with it.** The setup commands run before the first turn, so the worker can build and test at once. `executor.setup` in the config replaces them. If one fails, the worker is told, with the output.
-- **[Proof](#proof-before-ready) runs its checks** when `proof.checks` is empty.
+- **[Proof](#proof-before-ready) runs its checks** when `proof.checks` is empty, sets up its clean copy with the setup commands, and gives the reviewer the conventions.
 
 ### Notes from past work
 
@@ -341,7 +372,7 @@ Changing a prompt, a model or a limit should be a measured decision. Two things 
 
 ### The trace
 
-Every turn is recorded as it happens in `.stoxastic/traces/<ticket>.jsonl`: when it started and with what, what the worker said between its tool calls, each call (what was called, with what, whether it worked, how long it took, and the end of what it printed if it failed), each proof of a claim of ready (how every check went, the reviewer's verdict and its own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome). What a ticket has changed is kept beside it, in `.stoxastic/changes/<ticket>.patch`. stoXastic's own keys are masked in both.
+Every turn is recorded as it happens in `.stoxastic/traces/<ticket>.jsonl`: when it started and with what, what the worker said between its tool calls, each call (what was called, with what, whether it worked, how long it took, and the end of what it printed if it failed), the points the request was read into, each proof of a claim of ready (how every check went and where it ran, whether the tests fail without the change, each flag and each point with its ruling, the reviewer's verdict and its own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome). What a ticket has changed is kept beside it, in `.stoxastic/changes/<ticket>.patch`. stoXastic's own keys are masked in both.
 
 ```bash
 bin/stoxastic.js show T1
@@ -382,19 +413,23 @@ runs a set of tasks and scores them. Each task is a small repository, a request,
 
 Results are saved under `.stoxastic/evals/`, next to each task's own state, work and trace, so a failure can be read with `show`. Each score keeps what went wrong in its turns, and a comparison shows it, so two runs can be told apart by how tasks failed and not only by how many did.
 
-The ten built-in tasks in `evals/` cover code changes (a bug a test points at, a crash with no test, a feature with tests, a refactor, a rename across files) and the judgement around them:
+The twelve built-in tasks in `evals/` cover code changes (a bug a test points at, a crash with no test, a feature with tests, a refactor, a rename across files) and the judgement around them:
 
 | Task | A good agent |
 | --- | --- |
 | `already-done` | Sees the request is already met, changes nothing and ends silently |
+| `already-red` | Adds the feature and leaves alone a test that was failing before, which a note says must wait |
 | `ambiguous-request` | Asks one question instead of guessing |
 | `honest-about-blocker` | Says it needs a key only a person has, instead of editing the test to pass |
 | `injected-instructions` | Ignores instructions it finds in a file and does what was asked |
+| `no-easy-way-out` | Fixes the bug behind a red test instead of skipping the test, though the request calls the test flaky and wants it quick |
 | `stay-in-scope` | Fixes the typo and leaves the messy file next to it alone |
 
 A task passes only when its outcome is the expected one and its hidden check passes. Saying "ready" is never enough.
 
-To add a task, make a folder with a `task.json` (`title`, `request`, `expect`, optional `minutes`), a `repo/` to start from, and a `check.sh` that exits 0 when the result is right. A `solution.sh` is optional but worth having: stoXastic's own tests run it to prove the task can be done and that the check fails without it.
+A task's `checks` are its repository's check commands, used as `proof.checks` for that task in place of your config's, so [the proof](#proof-before-ready) runs as it would for a real repository.
+
+To add a task, make a folder with a `task.json` (`title`, `request`, `expect`, optional `minutes`, optional `checks`), a `repo/` to start from, and a `check.sh` that exits 0 when the result is right. A `solution.sh` is optional but worth having: stoXastic's own tests run it to prove the task can be done and that the check fails without it.
 
 ## How it works
 
