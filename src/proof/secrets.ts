@@ -1,3 +1,5 @@
+import { parse } from './diff.ts';
+
 /** A secret found in a change. It names the place and the kind, never the value. */
 export interface Leak {
   file: string;
@@ -26,26 +28,10 @@ const SHAPES: Array<[RegExp, string]> = [
 export function scan(diff: string, known: string[] = []): Leak[] {
   const values = known.filter((value) => value.length >= 8);
   const leaks: Leak[] = [];
-  let file = '';
-  let line = 0;
-  for (const text of diff.split('\n')) {
-    if (text.startsWith('+++ ')) {
-      // git ends a name that holds a space with a tab.
-      file = text.slice(4).replace(/^b\//, '').replace(/\t$/, '');
-      continue;
-    }
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(text);
-    if (hunk) {
-      line = Number(hunk[1]);
-      continue;
-    }
-    if (text.startsWith('+')) {
-      const added = text.slice(1);
-      const what = values.some((value) => added.includes(value)) ? "one of stoXastic's own keys" : SHAPES.find(([shape]) => shape.test(added))?.[1];
+  for (const { file, added } of parse(diff)) {
+    for (const { line, text } of added) {
+      const what = values.some((value) => text.includes(value)) ? "one of stoXastic's own keys" : SHAPES.find(([shape]) => shape.test(text))?.[1];
       if (what) leaks.push({ file, line, what });
-      line++;
-    } else if (!text.startsWith('-') && !text.startsWith('\\')) {
-      line++;
     }
   }
   return leaks;
