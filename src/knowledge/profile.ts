@@ -15,6 +15,7 @@ const shape = {
   layout: z.array(line).max(12).describe('Where things are, a line each, such as "src/core: the domain, no I/O".'),
   setup: z.array(command).max(5).describe('Commands that make a fresh clone ready to build and test, in order. Empty if it needs none.'),
   checks: z.array(command).max(6).describe('Commands that tell whether a change is good. Each finishes by itself and exits non-zero on failure.'),
+  tests: z.array(line).max(8).optional().describe('Where the tests are, as path patterns such as "checks/**" or "**/*.check.js". Only when their names would not tell: not under test/ or tests/, not named *.test.* or *_test.*.'),
   conventions: z.array(line).max(12).describe('Rules the code follows that a newcomer would break.'),
   hazards: z.array(line).max(8).describe('What goes wrong for someone who does not know.'),
 };
