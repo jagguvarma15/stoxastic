@@ -135,6 +135,7 @@ export function heading(text: string): { title: string; said?: string } {
 const BEGAN: Record<string, string> = {
   request: 'Started on the request',
   followup: 'Picked up a reply',
+  event: 'Picked up a CI result',
   resume: 'Started again after a reply',
   recovery: 'Picked the work back up after a restart',
   proof: 'Went back to fix what the checks found',
