@@ -164,6 +164,8 @@ function tellTurn(events: Traced[], number: number, live: boolean, reports: Repo
   };
   const place = (index: number, call: Call): void => {
     calls.set(call.id, call);
+    // Reading the request is stoXastic's own doing, before the worker's first step.
+    if (call.name.startsWith('points:')) return;
     if (call.name.startsWith('review:')) return void proofStep(index, call.at).calls.push(call);
     const last = steps.at(-1);
     const lead = last?.calls.find((other) => !other.by);

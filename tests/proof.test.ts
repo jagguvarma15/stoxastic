@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { caseOf } from '../src/case.ts';
 import { loadChange } from '../src/change.ts';
 import type { Config } from '../src/config.ts';
 import type { Limits } from '../src/core/limits.ts';
@@ -118,6 +119,9 @@ class Scripted implements Executor {
   reviews: Consult[] = [];
   private script: Array<(turn: Turn) => Promise<Partial<TurnResult>> | Partial<TurnResult>>;
   verdicts: Array<Consulted | Verdict> = [];
+  /** The sessions that read a request, and the points each will give. With none left, a session gives none. */
+  framings: Consult[] = [];
+  lists: Array<Array<{ id?: string; text: string }>> = [];
   constructor(...script: Array<(turn: Turn) => Promise<Partial<TurnResult>> | Partial<TurnResult>>) {
     this.script = script;
   }
@@ -128,6 +132,11 @@ class Scripted implements Executor {
     return { reports: [], finalText: '', ...(await step(turn)) };
   }
   async consult(job: Consult): Promise<Consulted> {
+    if (job.answer.name === 'points') {
+      this.framings.push(job);
+      const next = this.lists.shift();
+      return next ? { answer: { points: next }, usage: { input: 300, output: 20 }, route: 'scripted', model: 'reviewer' } : {};
+    }
     this.reviews.push(job);
     const next = this.verdicts.shift();
     if (!next) throw new Error('unexpected review');
@@ -154,8 +163,10 @@ test('proof joins the three: no secret, the checks pass, and a review finds noth
   const proof = (await prove({ ...settings, checks: ['node -e "import(\'./total.js\').then(m => process.exit(m.total(3, 1) === 2 ? 0 : 1))"'] }, executor, await job(dir)))!;
   assert.equal(proof.pass, true);
   assert.deepEqual(proof.findings, []);
-  assert.match(proof.checked[0]!, /^`node -e .*` passed\.$/);
-  assert.equal(proof.checked[1], 'A second session reviewed the change and found nothing that must be fixed. It suggests: total.js:1: Rename it to difference.');
+  const found = caseOf({ ...proof, wanted: { review: true, points: false } });
+  assert.match(found.established[0]!, /^`node -e .*` passed\.$/);
+  assert.equal(found.established[1], 'A second session reviewed the change and found nothing that must be fixed.');
+  assert.deepEqual([found.standing, found.toCheck], ['check', ['No test was added or changed.', 'The reviewer suggests: total.js:1: Rename it to difference.']]);
   assert.deepEqual(proof.usage, { input: 700, output: 50 });
   // The reviewer is handed the request, the author's claim, the change and the check results.
   assert.match(executor.reviews[0]!.prompt, /Make total subtract\.[\s\S]*Done\.[\s\S]*passed[\s\S]*\+export const total = \(a, b\) => a - b;/);
@@ -195,13 +206,15 @@ test('a review that cannot be had is tried once more, then said plainly, and doe
   executor.verdicts.push({ error: 'the session ended with error_max_turns', usage: { input: 100, output: 1 } }, { answer: { pass: 'yes' }, usage: { input: 200, output: 2 } });
   const proof = (await prove(settings, executor, await job(dir)))!;
   assert.equal(proof.pass, true);
-  assert.deepEqual(proof.checked, ['The change was not reviewed: the reviewing session gave a verdict that could not be read.']);
+  assert.equal(proof.unreviewed, 'the reviewing session gave a verdict that could not be read');
   assert.deepEqual(proof.usage, { input: 300, output: 3 }, 'both tries are counted');
   assert.equal(executor.reviews.length, 2);
 
   const cannot = (await prove(settings, { run: async () => ({ reports: [], finalText: '' }) }, await job(dir)))!;
-  assert.deepEqual(cannot.checked, ['The change was not reviewed: this executor cannot run a reviewing session.']);
-  assert.equal((await prove({ ...settings, review: false }, executor, await job(dir)))!.checked.length, 0);
+  assert.equal(cannot.unreviewed, 'this executor cannot run a reviewing session');
+  assert.equal(caseOf(cannot).toCheck.at(-1), 'The change was not reviewed: this executor cannot run a reviewing session.');
+  const unasked = (await prove({ ...settings, review: false }, executor, await job(dir)))!;
+  assert.deepEqual([unasked.unreviewed, unasked.verdict], [undefined, undefined]);
 });
 
 function setup(proof: Partial<Config['proof']> = {}, limits: Partial<Limits> = {}) {
@@ -214,7 +227,7 @@ function setup(proof: Partial<Config['proof']> = {}, limits: Partial<Limits> = {
     home: stateDir,
     sandbox: { enabled: false, network: [], deny: [], write: [] },
     knowledge: { auto: true },
-    proof: { checks: [], review: true, rounds: 3, checkMinutes: 1, ...proof },
+    proof: { checks: [], review: true, rounds: 3, checkMinutes: 1, clean: false, points: false, ...proof },
     models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [], prepare: REPO },
     sources: { local: { allow: ['alice'] } },
@@ -247,7 +260,7 @@ test('work called ready is sent back until it passes, and a person hears only of
   // The first claim reached nobody. The worker got what stoXastic found, in the same session.
   assert.deepEqual(replies(), [
     'On it. Tracking this as T1.',
-    `T1 is ready: Now it subtracts.\nChecked: \`${CHECK}\` passed. A second session reviewed the change and found nothing that must be fixed.`,
+    `T1 is ready: Now it subtracts.\nChecked: \`${CHECK}\` passed. A second session reviewed the change and found nothing that must be fixed.\nCheck 1 thing yourself:\n- No test was added or changed.`,
   ]);
   assert.match(executor.prompts[1]!, /<message kind="Checks on your work" from="stoxastic"[^>]*>\nYou reported this work ready\. Before anyone was told, it was checked, and it did not pass:\n\nThe check `node -e .*` failed when stoXastic ran it:\ntotal\(3, 1\) should be 2\n\nFix what is listed, then report ready again\./);
   assert.equal(executor.reviews.length, 1, 'only work that passes its checks is reviewed');
@@ -256,6 +269,7 @@ test('work called ready is sent back until it passes, and a person hears only of
   assert.equal(ticket.state, 'ended');
   assert.equal(ticket.proofRounds, undefined);
   assert.deepEqual(ticket.reports.map((item) => item.kind), ['progress', 'ready']);
+  assert.deepEqual(ticket.result, { summary: 'Now it subtracts.', standing: 'check', toCheck: 1 });
   // The review's tokens are the ticket's.
   assert.equal(tokens(ticket.usage), 1100 + 1100 + 750);
   // A pull request is taken out of draft once, when the work is proven.
@@ -410,4 +424,165 @@ test('the GitHub source takes a pull request out of draft by its branch', async 
   assert.deepEqual(calls[0], ['pr', 'ready', 'stoxastic/t1-fix', '--repo', 'acme/app']);
   assert.equal(await github.promote('stoxastic/none'), false);
   await assert.rejects(github.promote('stoxastic/down'), /HTTP 502/);
+});
+
+/** Commit everything in the directory, as a worker does. */
+const commit = (dir: string) => run('sh', ['-c', `git add -A && ${GIT} commit -q -m work`], { cwd: dir });
+/** A place for a clean copy, run unconfined as these tests' directories are. */
+const copyOf = (setup: string[] = []) => {
+  const at = join(mkdtempSync(join(tmpdir(), 'stoxastic-copy-')), 'copy');
+  return { dir: at, exec: execIn(at, undefined), setup };
+};
+const SUBTRACTS = 'export const total = (a, b) => a - b;\n';
+const TEST = "import { total } from './total.js';\nif (total(3, 1) !== 2) { console.log('expected 2'); process.exit(1); }\n";
+const TESTS = 'node total.test.js';
+
+test('a report that passes over a point goes back by rule, before anything is run or reviewed', async () => {
+  const dir = await repo();
+  writeFileSync(join(dir, 'total.js'), SUBTRACTS);
+  const executor = new Scripted();
+  const points = [{ id: 'P1', text: 'total subtracts.' }, { id: 'P2', text: 'Withdrawn.', dropped: true as const }, { id: 'P3', text: 'It has a test.' }];
+  const proof = (await prove({ ...settings, checks: ['touch ran'] }, executor, await job(dir, { points, answers: [{ id: 'P1', how: 'Changed + to -.' }, { id: 'P3', how: '  ' }] })))!;
+  assert.equal(proof.pass, false);
+  assert.deepEqual(proof.findings, ['Your report does not say how this point was met:\nP3: It has a test.\nReport ready again, and say for every point how you met it and what shows it.']);
+  assert.deepEqual(proof.failed, ['points: 1 unanswered point']);
+  assert.deepEqual([proof.checks, executor.reviews.length, existsSync(join(dir, 'ran'))], [[], 0, false]);
+});
+
+test('the reviewer rules on every point and every flag, and what it finds unmet or unasked sends the work back', async () => {
+  const dir = await repo();
+  writeFileSync(join(dir, 'total.js'), `// eslint-disable-next-line\n${SUBTRACTS}`);
+  writeFileSync(join(dir, 'total.test.js'), "test.skip('subtracts', () => {});\n");
+  const points = [{ id: 'P1', text: 'total subtracts.' }, { id: 'P2', text: 'It has a test.' }];
+  const answers = [{ id: 'P1', how: 'Changed + to -.' }, { id: 'P2', how: 'total.test.js' }];
+  const executor = new Scripted();
+  executor.verdicts.push({
+    ...pass,
+    points: [{ id: 'P1', met: 'yes', why: 'total.js:2 subtracts.', test: 'total.test.js' }, { id: 'P2', met: 'no', why: 'The only test is skipped.' }],
+    flags: [{ id: 'F1', asked: true, why: 'The line above it is generated.' }, { id: 'F2', asked: false, why: 'Nothing asks for a skipped test.' }],
+  });
+  const proof = (await prove(settings, executor, await job(dir, { points, answers, conventions: ['Tests use node:test.'] })))!;
+  assert.equal(proof.pass, false);
+  assert.deepEqual(proof.findings, [
+    'The reviewer found that P2 is not met (It has a test.): The only test is skipped.',
+    '1 test was skipped or narrowed in total.test.js. The reviewer found that the request does not ask for this: Nothing asks for a skipped test. Undo it, or say in your report why the work cannot be done without it.',
+  ]);
+  assert.deepEqual(proof.failed, ['points: 1 not met', 'flags: 1 not asked for']);
+  assert.deepEqual(proof.points, [
+    { id: 'P1', text: 'total subtracts.', how: 'Changed + to -.', met: 'yes', why: 'total.js:2 subtracts.', test: 'total.test.js' },
+    { id: 'P2', text: 'It has a test.', how: 'total.test.js', met: 'no', why: 'The only test is skipped.' },
+  ]);
+  assert.deepEqual(proof.flags!.map((each) => [each.id, each.kind, each.asked]), [['F1', 'silenced', true], ['F2', 'test-skipped', false]]);
+
+  const prompt = executor.reviews[0]!.prompt;
+  assert.match(prompt, /<points>\nP1: total subtracts\.\n {2}The author says: Changed \+ to -\.\nP2: It has a test\.\n {2}The author says: total\.test\.js\n<\/points>/);
+  assert.match(prompt, /<flags>\nF1: 1 warning was silenced in total\.js\. \(total\.js:1\)\nF2: 1 test was skipped or narrowed in total\.test\.js\. \(total\.test\.js:1\)\n<\/flags>/);
+  assert.match(prompt, /<conventions>\n- Tests use node:test\.\n<\/conventions>/);
+  assert.match(prompt, /Review this change against the request, rule on each point and rule on each flag, and call the verdict tool\.$/);
+
+  // What the reviewer could not confirm, and what it did not rule on, do not send the work back. They are for the person.
+  executor.verdicts.push({ ...pass, points: [{ id: 'P1', met: 'yes', why: 'total.js:2' }, { id: 'P2', met: 'unconfirmed', why: 'I cannot tell whether it runs.' }] });
+  const passed = (await prove(settings, executor, await job(dir, { points, answers })))!;
+  assert.equal(passed.pass, true);
+  assert.deepEqual([passed.points!.map((point) => point.met), passed.flags!.map((each) => each.asked)], [['yes', 'unconfirmed'], [undefined, undefined]]);
+  assert.deepEqual(caseOf(passed).toCheck.slice(-3), [
+    'P2 could not be confirmed: It has a test. I cannot tell whether it runs.',
+    '1 warning was silenced in total.js. Nobody ruled on whether the request asks for it.',
+    '1 test was skipped or narrowed in total.test.js. Nobody ruled on whether the request asks for it.',
+  ]);
+});
+
+test('committed work is checked on a clean copy, and its tests are tried against the code as it was', async () => {
+  const dir = await repo();
+  writeFileSync(join(dir, 'total.js'), SUBTRACTS);
+  writeFileSync(join(dir, 'total.test.js'), TEST);
+  const executor = new Scripted();
+
+  const loose = (await prove({ ...settings, checks: [TESTS] }, executor, await job(dir, { copy: copyOf() })))!;
+  assert.equal(loose.pass, false);
+  assert.deepEqual(loose.findings, ['These files are changed or new in your directory, and no commit holds them: total.js, total.test.js. What a person merges is what is committed, so that is what is checked. Commit what belongs to the work, and remove what does not.']);
+  assert.deepEqual([loose.failed, loose.uncommitted, loose.checks, executor.reviews.length], [['uncommitted: 2 files'], ['total.js', 'total.test.js'], [], 0]);
+
+  // Where the work started, which is no longer where the directory stands.
+  const { base } = await job(dir);
+  await commit(dir);
+  executor.verdicts.push({ ...pass });
+  const proof = (await prove({ ...settings, checks: [TESTS] }, executor, await job(dir, { base, copy: copyOf(['echo 1 > .ready']) })))!;
+  assert.equal(proof.pass, true);
+  assert.deepEqual([proof.clean, proof.without, proof.tests], [true, { tests: ['total.test.js'], outcome: 'failed', command: TESTS }, { files: ['total.test.js'], source: true }]);
+  assert.deepEqual(proof.checks.map((check) => [check.command, check.ok, check.setup ?? false]), [['echo 1 > .ready', true, true], [TESTS, true, false]]);
+  assert.match(executor.reviews[0]!.prompt, /<checks>\n- `node total\.test\.js`: passed\nThey were run on a clean copy of what was committed\.\n<\/checks>\n\n<tests>\nThe tests this change adds or changes \(total\.test\.js\) were run against the code as it was before the change, and `node total\.test\.js` failed there, as tests of a change should\.\n<\/tests>/);
+  assert.equal(caseOf({ ...proof, wanted: { review: true, points: false } }).standing, 'proven');
+
+  // A check that failed before the change too says nothing about the change, and is not the worker's to fix.
+  executor.verdicts.push({ ...pass });
+  const old = (await prove({ ...settings, checks: [TESTS, 'echo broken; exit 9'] }, executor, await job(dir, { base, copy: copyOf() })))!;
+  assert.equal(old.pass, true);
+  assert.deepEqual(old.checks.map((check) => [check.ok, check.before ?? false]), [[true, false], [false, true]]);
+  assert.match(executor.reviews[1]!.prompt, /- `echo broken; exit 9`: FAILED, and fails on the code as it was before the change too, so it says nothing about this change\nbroken/);
+  assert.ok(caseOf(old).toCheck.includes('`echo broken; exit 9` fails, and failed before this change too, so it says nothing about the change.'));
+
+  // When the copy cannot be made, the checks run where they used to, and the person is told.
+  executor.verdicts.push({ ...pass });
+  const nowhere = { ...copyOf(), exec: async () => Promise.reject(new Error('the sandbox is not available')) };
+  const fallback = (await prove({ ...settings, checks: [TESTS] }, executor, await job(dir, { base, copy: nowhere })))!;
+  assert.deepEqual([fallback.pass, fallback.clean, fallback.checks.map((check) => check.ok)], [true, false, [true]]);
+  assert.ok(caseOf(fallback).toCheck.includes("The checks ran in the worker's own directory, not on a clean copy of the commits."));
+});
+
+test('the request is split into points before the work starts, and the person is told what was proven', async () => {
+  const { stateDir, config, local, replies } = setup({ checks: [TESTS], clean: true, points: true });
+  const executor = new Scripted(async (turn) => {
+    writeFileSync(join(turn.dir, 'total.js'), SUBTRACTS);
+    writeFileSync(join(turn.dir, 'total.test.js'), TEST);
+    await commit(turn.dir);
+    return { sessionId: 's1', usage: { input: 1000, output: 100 }, reports: [report('ready', { summary: 'Subtracts.', answers: [{ id: 'P1', how: 'total.test.js fails on the old code.' }] })] };
+  });
+  executor.lists.push([{ text: 'total subtracts.' }]);
+  executor.verdicts.push({ ...pass, points: [{ id: 'P1', met: 'yes', why: 'total.js:1 subtracts.', test: 'total.test.js' }] });
+  local.ask('Make total subtract.', 'alice');
+  const runtime = new Runtime({ config, sources: [local], executor });
+  await runtime.once();
+
+  assert.match(executor.framings[0]!.prompt, /^<message from="alice">\nMake total subtract\.\n<\/message>/);
+  assert.match(executor.prompts[0]!, /What this ticket asks for, point by point\.[^\n]*\nP1: total subtracts\./);
+  assert.deepEqual(replies().slice(1), [
+    "T1 is ready: Subtracts.\nProven: `node total.test.js` passed on a clean copy of the commits. The change's tests fail on the code as it was before (`node total.test.js`), and pass with the change. A second session confirmed the one point, by a test that fails without the change. A second session reviewed the change and found nothing that must be fixed.",
+  ]);
+  const ticket = runtime.state.tickets.T1!;
+  assert.deepEqual(ticket.points, [{ id: 'P1', text: 'total subtracts.' }]);
+  // What the person was told is kept on the ticket, apart from the worker's own words.
+  assert.deepEqual(ticket.result, { summary: 'Subtracts.', standing: 'proven', toCheck: 0 });
+  assert.equal(tokens(ticket.usage), 320 + 1100 + 750, 'reading the request is counted with the work');
+  assert.equal(existsSync(join(stateDir, 'work', `_proof-${ticket.name}`)), false, 'the clean copy is gone');
+
+  const trace = new Trace(stateDir).read('T1');
+  assert.deepEqual(trace.filter((event) => event.kind === 'points').map((event) => event.kind === 'points' && [event.points, event.usage]), [[[{ id: 'P1', text: 'total subtracts.' }], { input: 300, output: 20 }]]);
+  const proof = trace.find((event) => event.kind === 'proof');
+  assert.deepEqual(proof?.kind === 'proof' && [proof.pass, proof.clean, proof.without?.outcome, proof.points?.[0]?.met, proof.points?.[0]?.how], [true, true, 'failed', 'yes', 'total.test.js fails on the old code.']);
+  assert.doesNotMatch(JSON.stringify(proof), /"digest"|"route"/, 'what only the runtime needs is not kept');
+  assert.deepEqual(proof?.kind === 'proof' && proof.wanted, { review: true, points: true }, 'the evidence says what the config asked for');
+});
+
+test('points follow the conversation: a new message from a person updates them, and one that cannot be read stops nothing', async () => {
+  const { config, local } = setup({ points: true });
+  const executor = new Scripted(() => ({ sessionId: 's1', reports: [report('waiting', { question: 'Log it too?' })] }), () => ({ reports: [report('waiting')] }));
+  executor.lists.push([{ text: 'total subtracts.' }], [{ id: 'P1', text: 'total subtracts.' }, { text: 'It logs.' }]);
+  const thread = local.ask('Make total subtract.', 'alice');
+  const runtime = new Runtime({ config, sources: [local], executor });
+  await runtime.once();
+  local.ask('Yes, log it.', 'alice', thread);
+  await runtime.once();
+  assert.match(executor.framings[1]!.prompt, /Yes, log it\.\n<\/message>\n\n<points-so-far>\nP1: total subtracts\.\n<\/points-so-far>/);
+  assert.match(executor.prompts[1]!, /\nP1: total subtracts\.\nP2: It logs\./);
+  assert.deepEqual(runtime.state.tickets.T1!.points?.map((point) => point.id), ['P1', 'P2']);
+
+  const none = setup({ points: true });
+  const silent = new Scripted(() => ({ reports: [report('waiting')] }));
+  none.local.ask('Look around.', 'alice');
+  const lines: string[] = [];
+  await new Runtime({ config: none.config, sources: [none.local], executor: silent, log: (line) => lines.push(line) }).once();
+  assert.doesNotMatch(silent.prompts[0]!, /point by point/);
+  assert.ok(lines.some((line) => line.endsWith('T1: the request was not split into points: the session ended without giving the points')), lines.join('\n'));
+  assert.equal(none.config.proof.points && silent.framings.length, 1);
 });

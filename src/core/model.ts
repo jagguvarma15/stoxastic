@@ -63,6 +63,8 @@ export interface Report {
   question?: string;
   /** Where the result can be reviewed, such as a pull request. */
   url?: string;
+  /** With ready: how the worker says it met each point of the ticket. */
+  answers?: Array<{ id: string; how: string }>;
   at: string;
 }
 
@@ -129,6 +131,13 @@ export interface Ticket {
   proofRounds?: number;
   /** Names the change that last passed its proof, so the same change is not proven twice. */
   proven?: string;
+  /**
+   * What a person was last told is ready: the worker's summary, and how the
+   * case for it stands. `standing` is absent when there was nothing to prove.
+   */
+  result?: { summary: string; standing?: 'proven' | 'check'; toCheck?: number };
+  /** What the ticket asks for, point by point. Absent when no session could say. */
+  points?: Array<{ id: string; text: string; dropped?: true }>;
   running: boolean;
   createdAt: string;
 }

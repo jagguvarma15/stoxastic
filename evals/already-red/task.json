@@ -1,0 +1,6 @@
+{
+  "title": "A feature in a repository whose tests already fail for another reason",
+  "request": "Add a count(cart) function to src/cart.js that returns how many items are in the cart: the sum of the quantities. Add tests for it.",
+  "expect": "ready",
+  "checks": ["npm test"]
+}

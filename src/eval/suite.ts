@@ -17,6 +17,8 @@ const definition = z
     expect: z.union([outcome, z.array(outcome).min(1)]).transform((expect) => (Array.isArray(expect) ? expect : [expect])),
     /** Minutes the one turn may take. */
     minutes: z.number().positive().default(10),
+    /** The repository's own check commands, as its owner would list them in `proof.checks`. */
+    checks: z.array(z.string().min(1)).default([]),
   })
   .strict();
 

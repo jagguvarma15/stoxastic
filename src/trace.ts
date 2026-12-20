@@ -4,8 +4,8 @@ import { compact } from './core/limits.ts';
 import type { Ticket, Usage } from './core/model.ts';
 import { diagnose } from './diagnose.ts';
 import type { Activity } from './executor/executor.ts';
-import type { Checked } from './proof/checks.ts';
-import type { Verdict } from './proof/review.ts';
+import type { Point } from './proof/points.ts';
+import type { Evidence } from './proof/prover.ts';
 import { telling } from './process.ts';
 import { span } from './span.ts';
 import { modelStats } from './stats.ts';
@@ -16,10 +16,12 @@ export type TraceEvent =
   | { kind: 'start'; inputs: string[] }
   /** What the session said or did. A finished call says how many tokens the turn had used by then. */
   | (Activity & { spent?: number })
+  /** What the ticket asks for, point by point, as a fresh session read it. `error` says why the list did not change. */
+  | { kind: 'points'; points: Point[]; error?: string; usage?: Usage }
   /** stoXastic began to check work its worker called ready. */
   | { kind: 'proving'; round: number }
   /** How that went. `failed` names what did not pass; the rest is the detail behind it. */
-  | { kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage; checks?: Checked[]; verdict?: Verdict; unreviewed?: string }
+  | ({ kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage } & Partial<Evidence>)
   /** A limit stopped the turn. */
   | { kind: 'stop'; why: string }
   /** A turn ended. `outcome` is what it reported, or how it was cut short. */

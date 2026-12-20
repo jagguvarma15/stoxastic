@@ -33,6 +33,8 @@ export async function runTask(task: Task, options: EvalOptions, run = 1): Promis
     stateDir,
     concurrency: 1,
     limits: { ...options.config.limits, turnMinutes: task.minutes },
+    // The checks in the user's config are for the user's repository, not for a task's.
+    proof: { ...options.config.proof, checks: task.checks },
     executor: { ...options.config.executor, prepare: stageCommand(task) },
     sources: { local: { allow: ['eval'] } },
   };
