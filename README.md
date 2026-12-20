@@ -32,6 +32,14 @@ bin/stoxastic.js once
 
 Without a config file, stoXastic listens only to `stoxastic ask`, allows only your OS user, and keeps everything under `.stoxastic/`.
 
+From a clone, `make` has the same commands under shorter names, and one that starts `run` and `panel` together:
+
+```bash
+make up
+```
+
+It prints the panel's address. Ctrl-C stops both, and if either one ends by itself the other is stopped too. `make up CONFIG=../app/stoxastic.config.json` reads another config file, `PORT=4600` gives the panel a fixed port, and `FLAGS=--no-check` goes to `run`. `make` alone lists every command.
+
 ### Installing the command
 
 The examples here run `bin/stoxastic.js` from a clone. To have `stoxastic` as a command everywhere, link the clone, which then runs whatever the clone holds:
