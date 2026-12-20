@@ -110,7 +110,7 @@ export function turnPrompt(turn: Turn): string {
     `Your working directory: ${turn.dir}`,
     ...turn.facts,
   ].join('\n');
-  const labels = { request: 'Request', followup: 'Follow-up', resume: 'New message on finished work', recovery: 'Note', proof: 'Checks on your work' };
+  const labels = { request: 'Request', followup: 'Follow-up', event: 'Event', resume: 'New message on finished work', recovery: 'Note', proof: 'Checks on your work' };
   const body = turn.inputs
     .map((input) => `<message kind="${labels[input.kind]}" from="${input.from}" at="${input.at}">\n${input.text}\n</message>`)
     .join('\n\n');
