@@ -7,7 +7,7 @@ import { caseOf } from '../src/case.ts';
 import { loadChange } from '../src/change.ts';
 import type { Config } from '../src/config.ts';
 import type { Limits } from '../src/core/limits.ts';
-import { tokens, type Report } from '../src/core/model.ts';
+import { asks, tokens, type Report } from '../src/core/model.ts';
 import { turnPrompt, type Consult, type Consulted, type Executor, type Turn, type TurnResult } from '../src/executor/executor.ts';
 import { run } from '../src/process.ts';
 import { changes, execIn, runChecks } from '../src/proof/checks.ts';
@@ -566,7 +566,7 @@ test('the request is split into points before the work starts, and the person is
 
 test('points follow the conversation: a new message from a person updates them, and one that cannot be read stops nothing', async () => {
   const { config, local } = setup({ points: true });
-  const executor = new Scripted(() => ({ sessionId: 's1', reports: [report('waiting', { question: 'Log it too?' })] }), () => ({ reports: [report('waiting')] }));
+  const executor = new Scripted(() => ({ sessionId: 's1', reports: [report('waiting', { question: 'Log it too?' })] }), () => ({ reports: [report('waiting')] }), () => ({ reports: [report('waiting')] }));
   executor.lists.push([{ text: 'total subtracts.' }], [{ id: 'P1', text: 'total subtracts.' }, { text: 'It logs.' }]);
   const thread = local.ask('Make total subtract.', 'alice');
   const runtime = new Runtime({ config, sources: [local], executor });
@@ -576,6 +576,13 @@ test('points follow the conversation: a new message from a person updates them, 
   assert.match(executor.framings[1]!.prompt, /Yes, log it\.\n<\/message>\n\n<points-so-far>\nP1: total subtracts\.\n<\/points-so-far>/);
   assert.match(executor.prompts[1]!, /\nP1: total subtracts\.\nP2: It logs\./);
   assert.deepEqual(runtime.state.tickets.T1!.points?.map((point) => point.id), ['P1', 'P2']);
+
+  // A CI result wakes the worker, but nobody asked for anything in it: the request is not read again.
+  runtime.state.tickets.T1!.inputs.push({ id: 'I9', kind: 'event', from: 'ci', text: 'CI passed on abc1234.', at: new Date().toISOString(), delivered: false });
+  await runtime.once();
+  assert.match(executor.prompts[2]!, /<message kind="Event" from="ci"[^>]*>\nCI passed on abc1234\./);
+  assert.equal(executor.framings.length, 2);
+  assert.deepEqual(runtime.state.tickets.T1!.inputs.filter(asks).map((input) => input.text), ['Make total subtract.', 'Yes, log it.']);
 
   const none = setup({ points: true });
   const silent = new Scripted(() => ({ reports: [report('waiting')] }));
