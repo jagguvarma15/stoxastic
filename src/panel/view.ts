@@ -6,7 +6,7 @@
 
 import { caseOf, type Case } from '../case.ts';
 import { compact, usedBy, type Limits } from '../core/limits.ts';
-import { openPullRequests, stage, tokens, type State, type Ticket } from '../core/model.ts';
+import { asks, openPullRequests, stage, tokens, type State, type Ticket } from '../core/model.ts';
 import { diagnose } from '../diagnose.ts';
 import { parse } from '../proof/diff.ts';
 import { partOf } from '../proof/flags.ts';
@@ -151,7 +151,7 @@ function caseView(ticket: Ticket, limits: Limits, running: boolean, events: Trac
   const judged = proof && standing !== 'working' ? proof : undefined;
   const found = judged && caseFor(judged);
   const ready = standing === 'proven' || standing === 'check' || standing === 'unproven';
-  const asked = ticket.inputs.filter((input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume').map(({ kind, from, text, at }) => ({ kind, from, text, at }));
+  const asked = ticket.inputs.filter(asks).map(({ kind, from, text, at }) => ({ kind, from, text, at }));
   const record = {
     turns: story.length,
     sentBack: events.filter((event) => event.kind === 'proof' && !event.pass).length,
