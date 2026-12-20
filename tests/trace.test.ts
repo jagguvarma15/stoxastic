@@ -34,6 +34,18 @@ test('a tool call is reported when it begins and when its result comes back, wit
   assert.deepEqual(fed(calls, 'result', []), []);
 });
 
+test('a call that failed keeps the end of what it printed, and one that worked keeps nothing', () => {
+  const calls = new Calls(() => 0);
+  const use = (id: string) => ({ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } });
+  const done = { kind: 'tool', name: 'Bash', input: 'npm test', ms: 0 };
+  fed(calls, 'assistant', [use('a'), use('b'), use('c'), use('d')]);
+  const [long] = fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: [{ type: 'text', text: `${'x'.repeat(3000)}\nexpected 2, ` }, { type: 'image' }, { type: 'text', text: 'got 4\n' }] }]);
+  assert.ok(long?.kind === 'tool' && long.output?.length === 1500 && long.output.endsWith('expected 2, got 4'), JSON.stringify(long));
+  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'b', is_error: true, content: 'Exit code 1' }]), [{ ...done, id: 'b', ok: false, output: 'Exit code 1' }]);
+  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'c', is_error: true, content: '  ' }]), [{ ...done, id: 'c', ok: false }]);
+  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'd', content: 'all 12 passed' }]), [{ ...done, id: 'd', ok: true }]);
+});
+
 test('what a worker says is kept, what it thinks is not, and a helper is known by the call that sent it', () => {
   const calls = new Calls(() => 0);
   assert.deepEqual(fed(calls, 'assistant', [{ type: 'thinking', thinking: 'They will not like this.' }, { type: 'text', text: '  ' }]), []);
@@ -83,7 +95,7 @@ test('stoxastic show lays a ticket out turn by turn, tool by tool', () => {
     { kind: 'say', text: 'The clock is\nthe culprit.' },
     { kind: 'call', id: 'a', name: 'Read', input: 'src/login.ts' },
     { kind: 'tool', id: 'a', name: 'Read', input: 'src/login.ts', ok: true, ms: 12 },
-    { kind: 'tool', name: 'Bash', input: 'npm test', ok: false, ms: 8200 },
+    { kind: 'tool', name: 'Bash', input: 'npm test', ok: false, ms: 8200, output: 'not ok 3 - logs in\n  ---\nAssertionError: expected 2, got 4\n  ...' },
     { kind: 'end', outcome: 'waiting', ms: 252_000, route: 'ollama', model: 'qwen3-coder', usage: { input: 210_000, output: 3000 } },
     { kind: 'start', inputs: ['followup'] },
     { kind: 'stop', why: 'a turn ran for 60 minutes, the limit for one turn' },
@@ -93,9 +105,9 @@ test('stoxastic show lays a ticket out turn by turn, tool by tool', () => {
   const lines = renderTrace(ticket, events).split('\n');
   assert.deepEqual(lines.slice(0, 2), ['T1  fix the flaky login test', '    local/abc  ·  open  ·  250k in, 3k out']);
   assert.match(lines[3]!, /^Turn 1 {2}\d\d:\d\d:\d\d {2}ollama · qwen3-coder {2}· {2}4m 12s {2}· {2}210k in, 3k out {2}· {2}waiting$/);
-  assert.deepEqual(lines.slice(4, 7), ['    "The clock is the culprit."', '    Read  src/login.ts  (12ms)', '  ✗ Bash  npm test  (8.2s)']);
-  assert.match(lines[8]!, /^Turn 2 .* 1h 0m {2}· {2}no tokens counted {2}· {2}stopped$/);
-  assert.deepEqual(lines.slice(9, 11), ['  Stopped: a turn ran for 60 minutes, the limit for one turn', '  Error: aborted']);
+  assert.deepEqual(lines.slice(4, 8), ['    "The clock is the culprit."', '    Read  src/login.ts  (12ms)', '  ✗ Bash  npm test  (8.2s)', '          AssertionError: expected 2, got 4']);
+  assert.match(lines[9]!, /^Turn 2 .* 1h 0m {2}· {2}no tokens counted {2}· {2}stopped$/);
+  assert.deepEqual(lines.slice(10, 12), ['  What went wrong', '    A limit stopped it: a turn ran for 60 minutes, the limit for one turn.']);
   assert.match(lines.at(-1)!, /^Turn 3 {2}\d\d:\d\d:\d\d {2}running, or cut off before it ended$/);
   assert.match(renderTrace(ticket, []), /Nothing has run on this ticket yet\.$/);
 });

@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { Usage } from '../core/model.ts';
 import type { Consult, Executor } from '../executor/executor.ts';
+import { telling } from '../process.ts';
 import { runChecks, type Exec } from '../proof/checks.ts';
 
 const line = z.string().trim().min(1).max(300);
@@ -79,13 +80,6 @@ export async function survey(executor: Executor, job: Pick<Consult, 'dir' | 'sig
   return { ...rest, proposal: parsed.data };
 }
 
-/** One line of a failing command's output that says why: the first that names a failure, else the last with words in it. */
-function why(output: string): string {
-  const lines = output.split('\n').map((text) => text.trim()).filter((text) => /[A-Za-z]{3}/.test(text) && !/complete log of this run/i.test(text));
-  const telling = lines.find((text) => /\b(error|fail(ed|ing|ure)?|missing|not found|cannot|no such)\b/i.test(text));
-  return (telling ?? lines.at(-1) ?? 'it failed').slice(0, 200);
-}
-
 /**
  * Run what the survey proposed, on a fresh clone, and keep what passes. A
  * learned command is then a verified one: the surveying session's word, or a
@@ -95,7 +89,7 @@ export async function verify(proposed: Proposal, exec: Exec, minutes: number, si
   const dropped: Profile['dropped'] = [];
   const keep = async (commands: string[]) => {
     const results = await runChecks([...new Set(commands)], exec, minutes, signal);
-    for (const result of results.filter((ran) => !ran.ok)) dropped.push({ command: result.command, why: why(result.output) });
+    for (const result of results.filter((ran) => !ran.ok)) dropped.push({ command: result.command, why: telling(result.output) });
     return results.filter((ran) => ran.ok).map((ran) => ran.command);
   };
   // Setup first and in order: the checks need what it installs.

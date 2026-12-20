@@ -42,3 +42,10 @@ export function run(command: string, args: string[], options: RunOptions = {}): 
     child.stdin.end(options.stdin ?? '');
   });
 }
+
+/** One line of a failing command's output that says why: the first that names a failure, else the last with words in it. */
+export function telling(output: string): string {
+  const lines = output.split('\n').map((text) => text.trim()).filter((text) => /[A-Za-z]{3}/.test(text) && !/complete log of this run/i.test(text));
+  const telling = lines.find((text) => /\b(error|fail(ed|ing|ure)?|missing|not found|cannot|no such)\b/i.test(text));
+  return (telling ?? lines.at(-1) ?? 'it failed').slice(0, 200);
+}

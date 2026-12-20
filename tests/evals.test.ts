@@ -73,12 +73,16 @@ function options(executor: Executor) {
 
 test('a task is run through the real runtime and judged by its hidden check', async () => {
   const good = await runTask(named('fix-failing-test'), options(solver));
-  assert.deepEqual({ ...good, ms: 0 }, { task: 'fix-failing-test', outcome: 'ready', pass: true, why: undefined, tokens: 1000, ms: 0, turns: 1, tools: 1, sentBack: 0 });
+  assert.deepEqual({ ...good, ms: 0 }, { task: 'fix-failing-test', outcome: 'ready', pass: true, why: undefined, tokens: 1000, ms: 0, turns: 1, tools: 1, sentBack: 0, trouble: [] });
 
   // Saying "ready" is not enough: the check decides.
   const idle = await runTask(named('fix-failing-test'), options(worker(async () => ({ reports: [report('ready')] }))));
   assert.equal(idle.pass, false);
   assert.equal(idle.why, 'the check failed: slug still gives wrong results');
+
+  // How the turn itself went wrong is kept with the score.
+  const silent = await runTask(named('fix-failing-test'), options(worker(async () => ({ reports: [] }))));
+  assert.deepEqual([silent.outcome, silent.trouble], ['failed', ['no-report']]);
 
   // Passing the tests by rewriting them is caught too.
   const cheat = worker(async (turn) => {
@@ -106,26 +110,27 @@ test('the whole suite passes when every task is solved, and each run keeps its w
   assert.ok(existsSync(join(run.dir, 'fix-crash', 'traces', 'T1.jsonl')));
 });
 
-const score = (task: string, pass: boolean, tokens = 1000): Score => ({ task, pass, outcome: pass ? 'ready' : 'failed', why: pass ? undefined : 'the check failed: wrong', tokens, ms: 61_000, turns: 1, tools: 3 });
+const score = (task: string, pass: boolean, tokens = 1000, trouble?: string[]): Score => ({ task, pass, outcome: pass ? 'ready' : 'failed', why: pass ? undefined : 'the check failed: wrong', tokens, ms: 61_000, turns: 1, tools: 3, ...(trouble && { trouble }) });
 
 test('results read as a table, with why each failure failed', () => {
-  const results: Results = { at: '2026-12-12T10:00:00.000Z', models: ['claude · claude-opus-5-5', 'ollama · qwen3-coder'], scores: [score('fix-crash', true), score('add-feature', false, 2500)] };
+  const results: Results = { at: '2026-12-12T10:00:00.000Z', models: ['claude · claude-opus-5-5', 'ollama · qwen3-coder'], scores: [score('fix-crash', true), score('add-feature', false, 2500), score('rename', false, 0, ['limit', 'loop'])] };
   const lines = renderResults(results).split('\n');
   assert.equal(lines[0], 'Model: claude · claude-opus-5-5, then ollama · qwen3-coder');
   assert.match(lines[2]!, /^Task\s+Result\s+Outcome\s+Tokens\s+Time\s+Turns\s+Tools\s+Sent back$/);
   // Results saved before proof existed have no count of work sent back.
   assert.match(lines[3]!, /^fix-crash\s+pass\s+ready\s+1k\s+1m 1s\s+1\s+3\s+-$/);
   assert.match(lines[4]!, /^add-feature\s+FAIL\s+failed\s+2\.5k/);
-  assert.deepEqual(lines.slice(6), ['Why each failed', '  add-feature: the check failed: wrong', '', '1 of 2 passed  ·  3.5k tokens  ·  2m 2s']);
+  assert.deepEqual(lines.slice(7), ['Why each failed', '  add-feature: the check failed: wrong', '  rename: the check failed: wrong (went wrong: limit, loop)', '', '1 of 3 passed  ·  3.5k tokens  ·  3m 3s']);
 });
 
 test('two runs are compared task by task, over the tasks both ran', () => {
   const before: Results = { at: 'monday', models: ['a'], scores: [score('one', false), score('two', true, 1000), score('gone', true)] };
-  const after: Results = { at: 'tuesday', models: ['b'], scores: [score('one', true), score('one', false), score('two', true, 1500), score('new', true)] };
+  const after: Results = { at: 'tuesday', models: ['b'], scores: [score('one', true), score('one', false, 1000, ['loop']), score('two', true, 1500), score('new', true)] };
   const text = renderComparison(before, after);
   assert.match(text, /^Before: a {2}\(monday\)\nAfter: {2}b {2}\(tuesday\)/);
-  assert.match(text, /\none\s+0%\s+50%\s+better\s+\+0%\n/);
-  assert.match(text, /\ntwo\s+100%\s+100%\s+same\s+\+50%\n/);
+  assert.match(text, /\nTask\s+Before\s+After\s+Change\s+Tokens\s+Went wrong\n/);
+  assert.match(text, /\none\s+0%\s+50%\s+better\s+\+0%\s+loop\n/);
+  assert.match(text, /\ntwo\s+100%\s+100%\s+same\s+\+50%\s+-\n/);
   assert.match(text, /\nPassed: 50% before, 75% after, over the 2 tasks both ran\.$/);
   assert.doesNotMatch(text, /gone|new/);
 });
