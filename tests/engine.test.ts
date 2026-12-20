@@ -330,3 +330,9 @@ test('a state file from version 1 loads', () => {
   assert.deepEqual([state.tickets.T1!.threads, state.tickets.T1!.branch, state.tickets.T1!.prs], [['room-1'], 'stoxastic/t1-fix', []]);
   assert.throws(() => migrate({ version: 9, tickets: {} }), /newer stoXastic/);
 });
+
+test('a CI result kept as a follow-up by an older version loads as an event, and a person named ci keeps their say', () => {
+  const input = (from: string, triggerId: string) => ({ id: 'I1', kind: 'followup', from, text: 'x', at: 'now', delivered: true, triggerId });
+  const state = migrate({ version: 2, tickets: { T1: { inputs: [input('ci', 'github:ci:2:abc:success'), input('ci', 'github:comment:7'), input('alice', 'github:comment:8')] } } });
+  assert.deepEqual(state.tickets.T1!.inputs.map((each) => each.kind), ['event', 'followup', 'followup']);
+});
