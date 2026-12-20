@@ -7,7 +7,7 @@ import type { Config } from './config.ts';
 import { applyReport, disprove, hold, interrupt, intake, linkPullRequests, pending, proven, recover, stopTicket } from './core/engine.ts';
 import { makePolicy, type Policy } from './core/gate.ts';
 import { charge, compact, dayOf, usedBy, usedOn } from './core/limits.ts';
-import { openPullRequests, tokens, type Input, type Report, type State, type Ticket, type Usage } from './core/model.ts';
+import { asks, openPullRequests, tokens, type Input, type Report, type State, type Ticket, type Usage } from './core/model.ts';
 import { ProcessError, run } from './process.ts';
 import type { Activity, Executor, TurnResult } from './executor/executor.ts';
 import { learn } from './knowledge/learn.ts';
@@ -386,7 +386,6 @@ export class Runtime {
    * the result says so.
    */
   private async frame(ticket: Ticket, turn: Active, dir: string, inputs: Input[], spent: (usage: Usage) => void): Promise<Usage | undefined> {
-    const asks = (input: Input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume';
     const { signal } = turn.abort;
     if (!this.config.proof.points || !this.executor.consult || !inputs.some(asks) || signal.aborted) return undefined;
     const read = await frame(this.executor, {
@@ -416,7 +415,7 @@ export class Runtime {
     let proof: Proof | undefined;
     this.record(ticket, { kind: 'proving', round });
     try {
-      const asked = ticket.inputs.filter((input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume');
+      const asked = ticket.inputs.filter(asks);
       // Without checks in the config, the ones learned from the repository are run.
       const checks = this.config.proof.checks.length ? this.config.proof.checks : (this.profile?.checks ?? []);
       // A clean copy sits beside the ticket's directory, confined as it is, and may read it to copy from.
