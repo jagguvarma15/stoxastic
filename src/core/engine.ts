@@ -169,7 +169,7 @@ function event(state: State, trigger: Trigger, now: string): Disposition {
   if (kind === 'ci') {
     const open = following.filter((ticket) => ticket.state === 'open');
     if (open.length === 0) return record(state, trigger, 'ignore', 'no open work follows this pull request', now);
-    for (const ticket of open) addInput(state, ticket, 'followup', 'ci', trigger.text, now, trigger.id);
+    for (const ticket of open) addInput(state, ticket, 'event', 'ci', trigger.text, now, trigger.id);
     return record(state, trigger, 'event', trigger.text, now, open.map((ticket) => ticket.id));
   }
 
