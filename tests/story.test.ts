@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Ticket } from '../src/core/model.ts';
-import { dailyStats } from '../src/stats.ts';
-import { heading, now, route, summarize, tell, workOf, writeUp, type Call } from '../src/story.ts';
+import { heading, now, summarize, tell, workOf, type Call } from '../src/story.ts';
 import type { Traced, TraceEvent } from '../src/trace.ts';
 
 const second = (n: number) => new Date(Date.UTC(2026, 0, 1, 12, 0, n)).toISOString();
@@ -88,71 +87,4 @@ test('a heading is the beginning of what was said, and never more than a line', 
   assert.equal(heading(long).title, `${'word '.repeat(10)}ends.`);
   assert.equal(heading('x'.repeat(300)).title.length, 140);
   assert.equal(heading('seven77 '.repeat(40)).title, `${'seven77 '.repeat(17).trim()}…`, 'a word is kept whole or left out');
-});
-
-test('where a ticket stands is told as a way from the request to its result', () => {
-  const told = (item: Ticket, events: TraceEvent[] = []) => route(item, tell(item, stamped(events))).map((station) => `${station.label} ${station.at}${station.note ? ` (${station.note})` : ''}`);
-  const proof = (pass: boolean): TraceEvent => ({ kind: 'proof', pass, round: 1, failed: [], ms: 1 });
-  const start: TraceEvent = { kind: 'start', inputs: ['request'] };
-  const pr = { number: 1, thread: 'a/b#1', state: 'open' as const, url: 'https://github.com/a/b/pull/1' };
-  const ready = { kind: 'ready' as const, summary: 'Done.', at: second(9) };
-  assert.deepEqual(told(ticket({ running: true, source: 'github' }), [start]), ['Asked done', 'Working now', 'Proof ahead', 'Review ahead', 'Merged ahead']);
-  assert.deepEqual(told(ticket({ running: true }), [start, { kind: 'proving', round: 1 }]), ['Asked done', 'Working done', 'Proof now', 'Done ahead']);
-  assert.deepEqual(told(ticket({ running: true }), [start, proof(false), start]), ['Asked done', 'Working now', 'Proof back (sent back once)', 'Done ahead']);
-  assert.deepEqual(told(ticket({ source: 'github', prs: [pr], reports: [ready] }), [start, proof(false), proof(true)]), ['Asked done', 'Working done', 'Proof done (sent back once, then passed)', 'Review now (with you)', 'Merged ahead']);
-  assert.deepEqual(told(ticket({ source: 'github', prs: [{ ...pr, state: 'merged' }], state: 'ended', end: { reason: 'merged', at: second(9) } }), [start, proof(true)]), ['Asked done', 'Working done', 'Proof done', 'Review done', 'Merged done']);
-  assert.deepEqual(told(ticket({ state: 'ended', end: { reason: 'stopped', at: second(9) } }), [start]), ['Asked done', 'Working done', 'Stopped stuck']);
-  assert.deepEqual(told(ticket({ held: { reason: 'out of tokens', at: second(9) } }), [start]), ['Asked done', 'Working stuck (paused)', 'Proof ahead', 'Done ahead']);
-});
-
-test('a ticket can be written up for somebody who was not there', () => {
-  const item = ticket({
-    state: 'ended', end: { reason: 'completed', at: second(9) }, usage: { input: 11_000, output: 1000 },
-    inputs: [{ id: 'i', kind: 'request', from: 'alice', text: 'Fix the limit.\nPlease.', at: second(0), delivered: true }],
-    reports: [{ kind: 'ready', summary: 'Every result is returned.', at: second(5) }],
-  });
-  const events = stamped([
-    { kind: 'start', inputs: ['request'] },
-    { kind: 'say', text: 'Raising the limit.' },
-    back('a', 'Edit', 'a.ts'),
-    { kind: 'proof', pass: true, round: 1, failed: [], ms: 900, checks: [{ command: 'npm test', ok: true, ms: 800, output: '' }], verdict: { pass: true, summary: 'Does what was asked.', findings: [{ severity: 'note', where: 'a.ts:3', what: 'Could be a constant.' }] } },
-    { kind: 'end', outcome: 'ready', ms: 60_000, model: 'opus' },
-  ]);
-  assert.equal(writeUp(item, tell(item, events)), `# T1: Fix the limit
-
-Asked by alice:
-
-> Fix the limit.
-> Please.
-
-## Result
-
-**Done.** Every result is returned.
-
-## What was done
-
-1. Raising the limit. _(Edited 1 file)_
-
-## What was checked
-
-Round 1: passed
-
-- \`npm test\` passed (800ms)
-- Review: Does what was asked.
-  - note, a.ts:3: Could be a constant.
-
-## Cost
-
-1 turn, 1m 0s, 12k tokens, opus
-`);
-});
-
-test('days without work are counted too, so a quiet week looks quiet', () => {
-  const at = (day: number) => new Date(2026, 0, day, 12).toISOString();
-  const ended = (day: number, input: number): Traced => ({ at: at(day), kind: 'end', outcome: 'ready', ms: 1, usage: { input, output: 0 } });
-  assert.deepEqual(dailyStats([[ended(1, 5)], [ended(3, 10), ended(3, 20)]], new Date(2026, 0, 4, 9), 3), [
-    { day: '2026-01-02', tokens: 0, turns: 0 },
-    { day: '2026-01-03', tokens: 30, turns: 2 },
-    { day: '2026-01-04', tokens: 0, turns: 0 },
-  ]);
 });

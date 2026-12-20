@@ -21,22 +21,29 @@ export const useNotices = () =>
     return () => listeners.delete(tell);
   }, wantsNotice);
 
-/** Tell a person who is elsewhere when something begins to need them. What needed them already is not news. */
-export function useNeedNotices(needs: OverviewView['needs'] | undefined, open: (id: string) => void): void {
+/** What waits for a person, each with what a notice of it says. */
+export const waiting = (all: OverviewView) => [
+  ...all.decide.map((ticket) => ({ id: ticket.id, title: ticket.title, is: `decide ${ticket.standing}`, says: 'A decision is waiting' })),
+  ...all.answer.map((ticket) => ({ id: ticket.id, title: ticket.title, is: ticket.stage, says: ticket.label })),
+];
+
+/** Tell a person who is elsewhere when something begins to wait for them. What waited already is not news. */
+export function useWaitingNotices(all: OverviewView | undefined, open: (id: string) => void): void {
   const known = useRef<Set<string>>(undefined);
   useEffect(() => {
-    if (!needs) return;
+    if (!all) return;
+    const now = waiting(all);
     const before = known.current;
-    known.current = new Set(needs.map((need) => `${need.id} ${need.stage}`));
-    document.title = needs.length ? `(${needs.length}) stoXastic` : 'stoXastic';
+    known.current = new Set(now.map((each) => `${each.id} ${each.is}`));
+    document.title = now.length ? `(${now.length}) stoXastic` : 'stoXastic';
     if (!before || !wantsNotice() || !document.hidden) return;
-    for (const need of needs) {
-      if (before.has(`${need.id} ${need.stage}`)) continue;
-      const notice = new Notification(`${need.id}: ${need.label}`, { body: need.title, tag: need.id });
+    for (const each of now) {
+      if (before.has(`${each.id} ${each.is}`)) continue;
+      const notice = new Notification(`${each.id}: ${each.says}`, { body: each.title, tag: each.id });
       notice.onclick = () => {
         window.focus();
-        open(need.id);
+        open(each.id);
       };
     }
-  }, [needs, open]);
+  }, [all, open]);
 }

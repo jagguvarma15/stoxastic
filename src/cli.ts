@@ -42,7 +42,7 @@ const USAGE = `stoXastic: a proactive coding agent
   stoxastic ask <request>              ask for work from the command line
       --thread <name>               continue an existing conversation
   stoxastic status                     what needs you, and what is in progress
-  stoxastic panel                      the same on a local web page, as it happens
+  stoxastic panel                      a local web page to decide on the work: what is proven, and what to check
       --port <number>               on this port instead of a free one
   stoxastic show <ticket>              what a ticket's turns did: each tool call, the tokens, the time
   stoxastic stats                      how each model has done across all tickets

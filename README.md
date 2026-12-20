@@ -28,7 +28,7 @@ bin/stoxastic.js ask "create a file named hello.txt containing the word stoxasti
 bin/stoxastic.js once
 ```
 
-`once` processes what is waiting and exits. `run` keeps listening. `panel` shows the work [on a web page](#watching-it-work); `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
+`once` processes what is waiting and exits. `run` keeps listening. `panel` is [a web page for deciding on the work](#deciding-on-the-work); `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
 
 Without a config file, stoXastic listens only to `stoxastic ask`, allows only your OS user, and keeps everything under `.stoxastic/`.
 
@@ -240,28 +240,40 @@ N2  waiting for T4 to be merged
 
 **A note reaches later workers only after a person has merged the work it came from.** Until then it is one worker's word. So nothing an issue or a file says can talk a worker into leaving a standing instruction for every worker after it: a person merging that work is the gate. `stoxastic notes --keep N2` uses a note at once, and `--remove N2` deletes one. A turn may record five notes, and the newest twenty are told.
 
-## Watching it work
+## Deciding on the work
 
 ```bash
 bin/stoxastic.js panel
 ```
 
-prints the address of a page on this machine, which follows the work as it happens. Run it beside `run` or `once`, or on its own to look back. Closing it stops no work.
+prints the address of a page on this machine. The page has one job: to let you decide whether to take a piece of work. Run it beside `run` or `once`, or on its own to look back. Closing it stops no work.
 
-- **Home** says what needs you and where to answer, what each running ticket is doing at this moment, and what finished today.
-- **Story** tells a ticket in steps. Each is headed by what the worker said it was doing, with what its tool calls add up to; open one to see the calls. What stoXastic checked, and what the reviewer found, are steps of their own.
-- **Changes** is what the work changed so far, with the reviewer's findings under the lines they name. It is kept each time a turn ends.
-- **Time** lays out each turn, so a slow test run or a long pause stands out.
-- **Messages** is everything said to the worker and by it.
-- **Insights** draws what `stats` prints.
+It has two screens.
 
-Press ⌘K or Ctrl-K to find a ticket, and `j` and `k` to walk through the list. `Copy summary` puts a ticket's whole story on the clipboard as Markdown. The page can notify you when a ticket starts to need you; that is off until you turn it on.
+**The queue** lists what waits for you, in the order to take it:
 
-The page shows and does not decide. The one thing it can do is stop a ticket, as `stoxastic stop` does. Requests and replies still go where the conversation is, and each ticket says where that is.
+1. **Decisions.** Work that says it is ready, each marked `Proven`, `Check 3 things` or `Not proven`. With a pull request it waits until the pull request is merged or closed. Finished work with no pull request waits until you say on its page that you have decided, because nothing else can know.
+2. **Answers.** Work that stands still until you reply: a question, a block, a failure, a limit.
+3. **Coming.** What is being worked on, with what it is doing at this moment, and what waits for an event such as a CI result.
+
+What is settled is out of the way until you ask for it.
+
+**The case** is one page for one ticket, in the order you need it to decide:
+
+1. **The verdict**, in one sentence, with the worker's own summary and the link to the pull request. You still merge on GitHub. Work that is not ready says why here, with what went wrong in its last turn.
+2. **What was asked**: the request in your words, and [the points it was read into](#proof-before-ready). Each point says how far its evidence goes: shown by a test that fails without the change, confirmed by the reviewer reading the code, the worker's word only, could not be confirmed, or not met.
+3. **Check these yourself**: everything that rests on less than full evidence. It is the same list the reply on the thread carried, word for word.
+4. **Evidence**: how each check went and where it ran, whether the new tests fail without the change, each flag with its ruling, and the reviewer's findings.
+5. **The change**, in three parts: the tests, the code, and what says how the work is checked and what it depends on. The reviewer's findings and the flags sit under the lines they name.
+6. **The record**, shut until you open it: every turn, in steps headed by what the worker said it was doing, with its tool calls and what was sent back and why.
+
+Press ⌘K or Ctrl-K to find a ticket, and `j` and `k` to walk through the queue. `Copy the case` puts a ticket's case on the clipboard as Markdown. The page can notify you when a decision or a question starts to wait; that is off until you turn it on.
+
+The page shows and does not decide. It can do two things: stop a ticket, as `stoxastic stop` does, and note that you have decided on finished work that has no pull request. That note is the panel's own, in `.stoxastic/panel.json`; the state stoXastic works from is never written. Requests and replies still go where the conversation is, and each ticket says where that is.
 
 - **The address holds a key.** It is new at every start, and without it the panel gives out nothing. Workers are closed off from stoXastic's state but can reach services on this machine, so the panel must not be open to them. The page takes the key out of the address bar once it has loaded.
 - **It listens on this machine only, and loads nothing from anywhere else.** `--port <number>` gives it a fixed port.
-- **It shows what stoXastic records**, and no model writes any of it. What the model thinks to itself is not recorded.
+- **It shows what stoXastic records**, and no model writes any of it. What the model thinks to itself is not recorded. The numbers across all tickets are in `stoxastic stats`.
 
 ## Choosing where the model runs
 

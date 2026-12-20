@@ -7,23 +7,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
-import { saveChange } from '../../src/change.ts';
+import { caseOf } from '../../src/case.ts';
 import { applyReport } from '../../src/core/engine.ts';
 import { openPanel, type Panel } from '../../src/panel/server.ts';
 import { statePath } from '../../src/runtime.ts';
 import { loadState, saveState } from '../../src/store.ts';
-import { Trace, type TraceEvent } from '../../src/trace.ts';
-import { everyStage, limits } from '../stages.ts';
-
-const DIFF = `diff --git a/total.js b/total.js
-index 1111111..2222222 100644
---- a/total.js
-+++ b/total.js
-@@ -1,2 +1,2 @@
- // Adds up.
--export const total = (a, b) => a * b;
-+export const total = (a, b) => a - b; // <b>bold</b>
-`;
+import { Trace } from '../../src/trace.ts';
+import { CHECK, everyCase } from '../cases.ts';
+import { limits } from '../stages.ts';
 
 let browser: Browser;
 before(async () => {
@@ -42,28 +33,19 @@ interface Opened {
   wrong: string[];
 }
 
-/** Open the panel on one ticket in every stage, where T6 is at work in its second turn. */
+/** How many things the case for T9 leaves a person to check. */
+const LEFT = caseOf(CHECK).toCheck.length;
+
+/**
+ * Open the panel on one ticket for each way a case can stand: T5 proven and
+ * awaiting its pull request, T9 finished with things to check, T3 blocked after
+ * its proof failed, T4 failed, and T6 at work again after being sent back.
+ */
 async function withPanel(run: (opened: Opened) => Promise<void>, options: Parameters<Browser['newContext']>[0] = {}): Promise<void> {
   const stateDir = mkdtempSync(join(tmpdir(), 'stoxastic-browser-'));
-  const state = everyStage();
-  state.tickets.T6!.title = '<img src=x onerror=alert(1)> Fix the total';
-  saveState(statePath(stateDir), state);
+  everyCase(stateDir);
   writeFileSync(join(stateDir, 'runtime.pid'), String(process.pid));
   const trace = new Trace(stateDir);
-  const events: TraceEvent[] = [
-    { kind: 'start', inputs: ['request'] },
-    { kind: 'say', text: 'The total multiplies. It should subtract.' },
-    { kind: 'call', id: 'a', name: 'Edit', input: 'total.js' },
-    { kind: 'tool', id: 'a', name: 'Edit', input: 'total.js', ok: true, ms: 20, spent: 4000 },
-    { kind: 'proving', round: 1 },
-    { kind: 'proof', pass: false, round: 1, failed: ['check: npm test'], ms: 1200, checks: [{ command: 'npm test', ok: false, ms: 1100, output: 'expected 2, got 4' }], verdict: { pass: false, summary: 'Not yet.', findings: [{ severity: 'must-fix', where: 'total.js:2', what: 'Order matters here.' }] } },
-    { kind: 'end', outcome: 'unproven', ms: 9000, route: 'claude', model: 'opus', usage: { input: 5000, output: 100 } },
-    { kind: 'start', inputs: ['proof'] },
-    { kind: 'say', text: 'Running the tests again.' },
-    { kind: 'call', id: 'b', name: 'Bash', input: 'npm test' },
-  ];
-  for (const event of events) trace.write('T6', event);
-  saveChange(stateDir, 'T6', DIFF);
 
   const panel = await openPanel({ stateDir, limits });
   const { origin } = new URL(panel.url);
@@ -75,7 +57,7 @@ async function withPanel(run: (opened: Opened) => Promise<void>, options: Parame
   page.on('request', (request) => !request.url().startsWith(origin) && !request.url().startsWith('data:') && wrong.push(`asked ${request.url()}`));
   try {
     await page.goto(panel.url);
-    await page.getByRole('heading', { name: '5 tickets need you' }).waitFor();
+    await page.getByRole('heading', { name: '2 decisions wait for you' }).waitFor();
     await run({ page, context, panel, origin, stateDir, trace, wrong });
   } finally {
     await context.close();
@@ -83,49 +65,109 @@ async function withPanel(run: (opened: Opened) => Promise<void>, options: Parame
   }
 }
 
-test('home says what needs a person and what is happening, and keeps the key out of sight', () =>
+test('the queue puts decisions first, then questions, then what is coming, and keeps the key out of sight', () =>
   withPanel(async ({ page, origin, wrong }) => {
     assert.equal(page.url(), `${origin}/`, 'the key is gone from the address');
     const main = page.getByRole('main');
+    await main.getByText('Proven', { exact: true }).waitFor();
+    await main.getByText(`Check ${LEFT} things`, { exact: true }).waitFor();
     await main.getByText('Which one?').waitFor();
     await main.getByText('Running the tests again.').waitFor();
+    assert.deepEqual(await main.getByRole('heading', { level: 2 }).allTextContents(), ['2 decisions wait for you', '4 tickets need an answer', 'Coming']);
     assert.equal(await main.getByRole('link', { name: 'Pull request 9' }).getAttribute('href'), 'https://github.com/acme/app/pull/9');
-    assert.equal(await page.title(), '(5) stoXastic');
+    assert.equal(await page.title(), '(6) stoXastic');
     assert.equal(await page.locator('main img').count(), 0, 'a title is text, whatever is in it');
+
+    // What is settled is out of the way until asked for.
+    assert.equal(await main.getByText('task 8').count(), 0);
+    await main.getByRole('button', { name: 'Show 1 earlier ticket' }).click();
+    await main.getByRole('link', { name: 'task 8' }).waitFor();
     assert.deepEqual(wrong, []);
   }));
 
-test('a ticket tells its story, its change, its time and its messages', () =>
+test('a proven case says so, with the evidence for each point and the change in its parts', () =>
   withPanel(async ({ page, wrong }) => {
-    await page.getByRole('main').getByRole('link', { name: 'Fix the total' }).click();
-    await page.getByRole('heading', { level: 1, name: '<img src=x onerror=alert(1)> Fix the total' }).waitFor();
-    await page.getByLabel('Where it stands').getByText('sent back once').waitFor();
+    await page.getByRole('main').getByRole('link', { name: 'task 5' }).click();
+    await page.getByRole('heading', { level: 1, name: 'task 5' }).waitFor();
+    await page.getByRole('heading', { name: 'Proven. Nothing is left for you to check.' }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'Decide on pull request 9' }).getAttribute('href'), 'https://github.com/acme/app/pull/9');
+    assert.equal(await page.getByRole('heading', { name: 'Check these yourself' }).count(), 0);
 
-    await page.getByRole('button', { name: /^Turn 1/ }).click();
-    await page.getByText('expected 2, got 4').waitFor();
-    await page.getByText('Order matters here.').waitFor();
+    const points = page.getByRole('list', { name: 'Points' });
+    await points.getByText('Shown by a test that fails without the change').waitFor();
+    await points.getByText('Confirmed by the reviewer reading the code').waitFor();
+    await points.getByRole('button', { name: /^P1/ }).click();
+    await points.getByText('total.js:2 subtracts.').waitFor();
 
-    const tab = (name: string) => page.getByRole('navigation', { name: 'Ticket', exact: true }).getByRole('link', { name }).click();
-    await tab('Changes');
-    await page.getByText('// <b>bold</b>').waitFor();
-    const order = (await page.locator('table.diff').textContent()) ?? '';
-    assert.ok(order.indexOf('a - b') < order.indexOf('Order matters here.'), 'a finding sits under the line it names');
-    await tab('Time');
-    await page.getByRole('img', { name: /^Running:/ }).waitFor();
-    await tab('Messages');
-    await page.getByText('task 6').waitFor();
-    await page.getByRole('link', { name: 'Insights' }).click();
-    await page.getByRole('cell', { name: 'claude · opus' }).waitFor();
-    await page.goBack();
-    await page.getByText('task 6').waitFor();
+    await page.getByText('Run on a clean copy of what was committed.').waitFor();
+    await page.getByText("The change's tests fail on the code as it was before, as tests of a change should.").waitFor();
+    for (const part of ['Tests', 'Code', 'Checks and dependencies']) await page.getByRole('region', { name: part, exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Code', exact: true }).getByText('// <b>bold</b>').waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Tests', exact: true }).getByText('total.js', { exact: true }).count(), 0, 'a file is shown in its own part only');
+
+    // How the work went is there when asked for, and out of the way until then.
+    const record = page.getByRole('button', { name: /^Record/ });
+    assert.equal(await record.getAttribute('aria-expanded'), 'false');
+    await record.click();
+    await page.getByRole('button', { name: /^Turn 1/ }).waitFor();
+    assert.deepEqual(wrong, []);
+  }));
+
+test('a case with things to check lists them, shows each flag on its line, and leaves the queue when decided', () =>
+  withPanel(async ({ page, origin, stateDir, wrong }) => {
+    await page.goto(`${origin}/t/T9`);
+    await page.getByRole('heading', { name: `Ready, with ${LEFT} things to check yourself.` }).waitFor();
+    const left = page.getByRole('region', { name: 'Check these yourself' }).getByRole('listitem');
+    assert.deepEqual(await left.allTextContents(), caseOf(CHECK).toCheck.map((item, index) => `${index + 1}${item.replaceAll('`', '')}`));
+    await page.getByRole('list', { name: 'Points' }).getByText('The new test passes without the change too.').waitFor();
+    await page.getByText('fails, and failed before the change too').waitFor();
+
+    const tests = (await page.getByRole('region', { name: 'Tests', exact: true }).locator('table.diff').textContent()) ?? '';
+    assert.ok(tests.indexOf("test.skip('multiplies'") < tests.indexOf('1 test was skipped or narrowed') && tests.indexOf('1 test was skipped or narrowed') < tests.indexOf("test('subtracts'"), 'a flag sits under the line it names');
+    const code = (await page.getByRole('region', { name: 'Code', exact: true }).locator('table.diff').textContent()) ?? '';
+    assert.ok(code.indexOf('a - b') < code.indexOf('Order matters here.'), 'a finding sits under the line it names');
+    await page.getByRole('region', { name: 'Checks and dependencies' }).getByText('Nobody ruled on whether the request asks for it.').waitFor();
+
+    // With no pull request, only the person knows when the decision is taken.
+    await page.getByRole('button', { name: 'I have decided' }).click();
+    await page.getByRole('button', { name: 'Put back in the queue' }).waitFor();
+    assert.equal(readFileSync(join(stateDir, 'panel.json'), 'utf8'), '{"decided":["T9"]}');
+    await page.getByRole('link', { name: 'Queue' }).click();
+    await page.getByRole('heading', { name: '1 decision waits for you' }).waitFor();
+    assert.deepEqual(wrong, []);
+  }));
+
+test('work that is not ready says why, with what went wrong at hand', () =>
+  withPanel(async ({ page, origin, wrong }) => {
+    await page.goto(`${origin}/t/T3`);
+    await page.getByRole('heading', { name: 'Not ready: blocked.' }).waitFor();
+    const verdict = page.getByRole('region', { name: 'Not ready: blocked.' });
+    await verdict.getByText('What went wrong in the last turn').waitFor();
+    await verdict.getByText('Its work did not pass').waitFor();
+    await verdict.getByText('stoxastic ask --thread local/3 "your reply"').waitFor();
+    await page.getByRole('list', { name: 'Points' }).getByText('Not met').waitFor();
+    await page.getByRole('region', { name: 'Evidence' }).getByText('It multiplies.').waitFor();
+    assert.equal(await page.getByRole('button', { name: /^Record/ }).getAttribute('aria-expanded'), 'true', 'the record is open, since it is what a person comes for');
+
+    await page.goto(`${origin}/t/T4`);
+    await page.getByRole('heading', { name: 'Not ready: failed.' }).waitFor();
+    await page.getByRole('region', { name: 'Not ready: failed.' }).getByText(/529: overloaded/).first().waitFor();
+
+    // Work that is still going says so, and holds nothing back that is known.
+    await page.goto(`${origin}/t/T6`);
+    await page.getByRole('heading', { name: 'Not ready yet: it is being worked on.' }).waitFor();
+    await page.getByText('Not judged yet').first().waitFor();
+    await page.getByText('The work was checked once and sent back.').waitFor();
     assert.deepEqual(wrong, []);
   }));
 
 test('new work arrives by itself and moves nothing a person has opened', () =>
-  withPanel(async ({ page, trace }) => {
-    await page.goto(`${new URL(page.url()).origin}/t/T6`);
+  withPanel(async ({ page, origin, trace }) => {
+    await page.goto(`${origin}/t/T6`);
+    await page.getByRole('button', { name: /^Record/ }).click();
     const first = page.getByRole('button', { name: /^Turn 1/ });
     await first.click();
+    await page.getByText('expected 2, got 4').first().waitFor();
     trace.write('T6', { kind: 'tool', id: 'b', name: 'Bash', input: 'npm test', ok: true, ms: 900 });
     trace.write('T6', { kind: 'say', text: 'They pass now.' });
     await page.getByRole('listitem').getByText('They pass now.').waitFor();
@@ -155,12 +197,15 @@ test('a stop is asked about first, and sent once', () =>
 
 test('everything can be reached from the keyboard', () =>
   withPanel(async ({ page }) => {
+    // The keyboard walks the queue in its own order: decisions first.
+    await page.keyboard.press('j');
+    await page.getByRole('heading', { level: 1, name: 'task 5' }).waitFor();
+    await page.keyboard.press('j');
+    await page.getByRole('heading', { level: 1, name: 'task 9' }).waitFor();
     await page.keyboard.press('j');
     await page.getByRole('heading', { level: 1, name: 'task 1' }).waitFor();
-    await page.keyboard.press('j');
-    await page.getByRole('heading', { level: 1, name: 'task 2' }).waitFor();
     await page.keyboard.press('k');
-    await page.getByRole('heading', { level: 1, name: 'task 1' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'task 9' }).waitFor();
     await page.keyboard.press('ControlOrMeta+k');
     await page.getByRole('combobox', { name: 'Search tickets' }).fill('task 7');
     await page.getByRole('option', { name: /task 7/ }).waitFor();
@@ -188,23 +233,23 @@ test('a page that cannot be true any more says so', () =>
     await page.getByRole('main').getByText('Which one?').waitFor();
   }));
 
-test('a summary is copied as it would be shared, and a browser that refuses says so', () =>
+test('the case is copied as it would be shared, and a browser that refuses says so', () =>
   withPanel(async ({ page, context, origin }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
-    await page.goto(`${origin}/t/T6`);
-    await page.getByRole('button', { name: 'Copy summary' }).click();
+    await page.goto(`${origin}/t/T9`);
+    await page.getByRole('button', { name: 'Copy the case' }).click();
     await page.getByRole('button', { name: 'Copied' }).waitFor();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    assert.match(copied, /^# T6: <img src=x onerror=alert\(1\)> Fix the total\n/);
-    for (const part of ['> task 6', '## What was done', 'The total multiplies.']) assert.ok(copied.includes(part), part);
+    assert.match(copied, /^# T9: task 9\n\n\*\*Ready, with \d+ things to check yourself\.\*\*\n/);
+    for (const part of ['> task 9', '## Check yourself', '- P2: It is covered by a test. _(the reviewer could not confirm it)_']) assert.ok(copied.includes(part), part);
 
-    await page.getByRole('button', { name: 'Copy summary' }).waitFor();
+    await page.getByRole('button', { name: 'Copy the case' }).waitFor();
     await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new Error('no'))));
-    await page.getByRole('button', { name: 'Copy summary' }).click();
+    await page.getByRole('button', { name: 'Copy the case' }).click();
     await page.getByRole('button', { name: 'Could not copy' }).waitFor();
   }));
 
-test('a person who is elsewhere is told once when a ticket begins to need them, if they asked to be', () =>
+test('a person who is elsewhere is told once when a decision or a question begins to wait, if they asked to be', () =>
   withPanel(async ({ page, context, origin, stateDir }) => {
     await context.grantPermissions(['notifications'], { origin });
     await page.addInitScript(() => {
@@ -233,23 +278,34 @@ test('a person who is elsewhere is told once when a ticket begins to need them, 
       saveState(statePath(stateDir), state);
     };
 
-    const notify = page.getByRole('switch', { name: 'Notify me when I am needed' });
+    const readies = (id: string) => {
+      const state = loadState(statePath(stateDir));
+      state.tickets[id]!.prs.push({ number: 12, thread: 'acme/app#12', state: 'open', url: 'https://github.com/acme/app/pull/12' });
+      applyReport(state, id, { kind: 'ready', summary: 'Done.', at: new Date().toISOString() }, new Date().toISOString());
+      saveState(statePath(stateDir), state);
+    };
+
+    const notify = page.getByRole('switch', { name: 'Notify me when a decision waits' });
     assert.equal(await notify.getAttribute('aria-checked'), 'false', 'off until asked for');
     await notify.click();
     await page.waitForFunction(() => document.querySelector('[role=switch]')?.getAttribute('aria-checked') === 'true');
     await leave(true);
     asks('T7', 'Which limit?');
-    await page.waitForFunction(() => document.title === '(6) stoXastic', undefined, { timeout: 5000 });
+    await page.waitForFunction(() => document.title === '(7) stoXastic', undefined, { timeout: 5000 });
     await page.waitForTimeout(1500);
-    assert.deepEqual(await told(), [{ title: 'T7: Question', body: 'task 7' }], 'once, and nothing about what needed them already');
+    assert.deepEqual(await told(), [{ title: 'T7: Question', body: 'task 7' }], 'once, and nothing about what waited already');
+    // The same ticket, when its work is ready, is news again: now it is a decision.
+    readies('T7');
+    await page.waitForFunction(() => (window as unknown as { told: unknown[] }).told.length === 2, undefined, { timeout: 5000 });
+    assert.deepEqual((await told())[1], { title: 'T7: A decision is waiting', body: 'task 7' });
 
-    await page.evaluate(() => (window as unknown as { told: Array<{ notice: Notification }> }).told[0]!.notice.onclick!(new Event('click')));
+    await page.evaluate(() => (window as unknown as { told: Array<{ notice: Notification }> }).told[1]!.notice.onclick!(new Event('click')));
     await page.waitForURL(`${origin}/t/T7`);
 
     await leave(false);
     asks('T6', 'And this?');
-    await page.waitForFunction(() => document.title === '(7) stoXastic');
-    assert.equal((await told()).length, 1, 'nobody is told of what they are looking at');
+    await page.waitForFunction(() => document.title === '(8) stoXastic');
+    assert.equal((await told()).length, 2, 'nobody is told of what they are looking at');
   }));
 
 for (const colorScheme of ['light', 'dark'] as const) {
@@ -259,12 +315,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
         const { violations } = await new AxeBuilder({ page }).analyze();
         assert.deepEqual(violations.map((each) => `${what}: ${each.id} at ${each.nodes[0]?.target}: ${each.nodes[0]?.failureSummary}`), []);
       };
-      for (const [path, shown] of [['/', 'Which one?'], ['/t/T6', 'Running the tests again.'], ['/t/T2', 'Which one?'], ['/t/T5', 'ready for you to review'], ['/t/T6/changes', '// Adds up.'], ['/t/T6/time', 'What took longest'], ['/t/T6/messages', 'task 6'], ['/insights', 'Models compared']] as const) {
+      for (const [path, shown] of [['/', 'Which one?'], ['/t/T5', '// Adds up.'], ['/t/T9', '// Adds up.'], ['/t/T3', '// Adds up.'], ['/t/T6', '// Adds up.'], ['/t/T2', 'Which one?'], ['/t/T8', 'Stopped before there was a result.']] as const) {
         await page.goto(`${origin}${path}`);
         await page.getByRole('main').getByText(shown).first().waitFor();
+        if (path === '/') await page.getByRole('button', { name: 'Show 1 earlier ticket' }).click();
+        if (path === '/t/T5') await page.getByRole('list', { name: 'Points' }).getByRole('button', { name: /^P1/ }).click();
         if (path === '/t/T6') {
+          await page.getByRole('button', { name: /^Record/ }).click();
           await page.getByRole('button', { name: /^Turn 1/ }).click();
-          await page.getByText('expected 2, got 4').waitFor();
+          await page.getByText('expected 2, got 4').first().waitFor();
         }
         // Colors are judged once nothing is fading in any more.
         await page.waitForFunction(() => document.getAnimations().every((each) => each.effect?.getTiming().iterations === Infinity || each.playState !== 'running'));
@@ -280,9 +339,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 test('nothing is wider than a phone', () =>
   withPanel(async ({ page, origin }) => {
-    for (const path of ['/', '/t/T2', '/t/T6', '/t/T6/changes', '/t/T6/time', '/insights']) {
+    for (const path of ['/', '/t/T2', '/t/T5', '/t/T9', '/t/T3', '/t/T6']) {
       await page.goto(`${origin}${path}`);
       await page.getByRole('main').getByRole('heading').first().waitFor();
+      if (path !== '/' && path !== '/t/T2') await page.getByText('// Adds up.').waitFor();
       assert.ok((await page.evaluate(() => document.querySelector('#main')!.scrollWidth - innerWidth)) <= 0, path);
     }
   }, { viewport: { width: 375, height: 812 } }));
