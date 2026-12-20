@@ -71,13 +71,20 @@ export interface Report {
 /** Context delivered to a Ticket's Executor. */
 export interface Input {
   id: string;
-  kind: 'request' | 'followup' | 'resume' | 'recovery' | 'proof';
+  kind: 'request' | 'followup' | 'resume' | 'event' | 'recovery' | 'proof';
   from: string;
   text: string;
   at: string;
   delivered: boolean;
   triggerId?: string;
 }
+
+/**
+ * Whether an input is something a person asked: the request, and what was said
+ * after it. An event, such as a CI result, wakes the worker too, but nobody
+ * asked for anything in it, so it is no part of what the work is judged against.
+ */
+export const asks = (input: Input): boolean => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume';
 
 /** Tokens a model read and wrote. Input counts everything it was sent, cached or not. */
 export interface Usage {
