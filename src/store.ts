@@ -20,6 +20,12 @@ export function migrate(raw: { version: number; tickets: Record<string, Record<s
     raw.version = 2;
   }
   if (raw.version !== 2) throw new Error(`This state file is from a newer stoXastic (version ${raw.version}).`);
+  // A CI result used to be kept as a follow-up, which made it read as something a person asked.
+  for (const ticket of Object.values(raw.tickets)) {
+    for (const input of (ticket.inputs ?? []) as Array<{ kind: string; from: string; triggerId?: string }>) {
+      if (input.kind === 'followup' && input.from === 'ci' && /(^|:)ci:/.test(input.triggerId ?? '')) input.kind = 'event';
+    }
+  }
   return raw as unknown as State;
 }
 

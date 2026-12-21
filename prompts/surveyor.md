@@ -7,6 +7,7 @@ Then call the `profile` tool exactly once.
 - **setup**: the commands that make a fresh clone ready to build and test, in order. Installing dependencies, generating code. Nothing that needs a secret, a database, or a service that is not in the repository. Leave it empty if a fresh clone needs nothing.
 - **checks**: the commands that tell whether a change is good: tests, type checks, linters, the build. One command per entry. Prefer the one command the project itself uses for everything (such as `npm run check` or `make test`) over its parts. Only commands that finish by themselves and exit non-zero on failure. Nothing that watches, serves, deploys, publishes or needs the network beyond installing packages.
 - **layout**: where things are, a line each: `src/core: the domain, no I/O`. Only what someone new would need to find their way.
+- **tests**: where the tests are, as path patterns (`checks/**`, `**/*.check.js`), only when their names would not tell. Leave it out when they sit under `test/` or `tests/` or are named `*.test.*`, `*.spec.*` or `*_test.*`.
 - **conventions**: rules the code follows that a newcomer would break: naming, error handling, how tests are written, commit and pull request rules. Only what you saw stated or consistently done.
 - **hazards**: what goes wrong for someone who does not know: a slow test suite, generated files that must not be edited, a step that must come first.
 

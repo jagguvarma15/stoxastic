@@ -6,13 +6,15 @@ import { test } from 'node:test';
 import { renderStatus } from '../src/cli.ts';
 import type { Ticket } from '../src/core/model.ts';
 import { lock, runningPid } from '../src/lock.ts';
-import { saveChange } from '../src/change.ts';
+import { caseOf } from '../src/case.ts';
+import { applyReport } from '../src/core/engine.ts';
 import { openPanel } from '../src/panel/server.ts';
 import { replyTo } from '../src/panel/view.ts';
 import { statePath } from '../src/runtime.ts';
 import { overview } from '../src/status.ts';
 import { saveState } from '../src/store.ts';
 import { Trace } from '../src/trace.ts';
+import { CHECK, DIFF, everyCase } from './cases.ts';
 import { everyStage, limits } from './stages.ts';
 
 /** A built app of two files, so these tests need no build. */
@@ -27,8 +29,7 @@ function builtApp(): string {
 
 async function open() {
   const stateDir = mkdtempSync(join(tmpdir(), 'stoxastic-panel-'));
-  const state = everyStage();
-  saveState(statePath(stateDir), state);
+  const state = everyCase(stateDir);
   const panel = await openPanel({ stateDir, limits, app: builtApp() });
   const { origin, hash } = new URL(panel.url);
   const ask = (path: string, options: RequestInit = {}, key = hash.slice(1)) => fetch(`${origin}${path}`, { ...options, headers: key ? { authorization: `Bearer ${key}` } : {} });
@@ -64,71 +65,197 @@ test('without its key the panel gives out the empty app and nothing else', async
     assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'; script-src 'self'; style-src 'self';/);
 
     assert.doesNotMatch(page.headers.get('content-security-policy') ?? '', /unsafe|http|\*/, 'nothing runs or loads but the app itself');
-    for (const screen of ['/t/T6', '/t/T6/changes', '/insights']) assert.equal(await (await ask(screen, {}, '')).text(), html, screen);
+    assert.equal(await (await ask('/t/T6', {}, '')).text(), html, 'the one other screen is the same empty app');
     assert.match((await ask('/assets/app.js', {}, '')).headers.get('content-type') ?? '', /javascript/);
 
     for (const key of ['', 'wrong']) {
-      for (const [path, method] of [['/api/overview', 'GET'], ['/api/stats', 'GET'], ['/api/tickets/T1', 'GET'], ['/api/tickets/T1/change', 'GET'], ['/api/tickets/T1/stop', 'POST']] as const) {
+      for (const [path, method] of [['/api/overview', 'GET'], ['/api/tickets/T1', 'GET'], ['/api/tickets/T1/change', 'GET'], ['/api/tickets/T1/stop', 'POST'], ['/api/tickets/T9/decided', 'POST']] as const) {
         const refused = await ask(path, { method }, key);
         assert.equal(refused.status, 401, `${method} ${path}`);
         assert.doesNotMatch(await refused.text(), /task 1/);
       }
     }
     assert.equal(existsSync(join(stateDir, 'commands.jsonl')), false, 'a worker cannot stop a ticket through it');
+    assert.equal(existsSync(join(stateDir, 'panel.json')), false);
     assert.equal(new URL(origin).hostname, '127.0.0.1');
   } finally {
     await panel.close();
   }
 });
 
-test('the panel shows all work, and what each turn of a ticket did', async () => {
+test('the queue says what waits for a decision, what waits for an answer, and what is coming', async () => {
+  const { panel, ask } = await open();
+  try {
+    const all = await (await ask('/api/overview')).json();
+    const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id);
+    assert.equal(all.running, false);
+    // A decision waits where a pull request is open, and where finished work has none and changed something.
+    assert.deepEqual(all.decide.map((row: Record<string, unknown>) => [row.id, row.standing, row.toCheck, row.local, row.said]), [
+      ['T5', 'proven', 0, false, 'total() subtracts, with a test that shows it.'],
+      ['T9', 'check', caseOf(CHECK).toCheck.length, true, 'total() subtracts now.'],
+    ]);
+    assert.deepEqual(all.decide[0].prs, [{ url: 'https://github.com/acme/app/pull/9', number: 9 }]);
+    assert.deepEqual(all.answer.map((row: Record<string, unknown>) => `${row.id} ${row.label}: ${row.text}`), ['T1 Paused: out of tokens. Reply on its thread to let it continue.', 'T2 Question: Which one?', 'T3 Blocked: blocked it is', 'T4 Failed: failed it is']);
+    assert.deepEqual([ids(all.coming), ids(all.earlier), all.earlierCount, all.today.limit], [['T6', 'T7'], ['T8'], 1, 5000]);
+    assert.equal(all.coming[0].now, undefined, 'nothing runs, so nothing is happening now');
+  } finally {
+    await panel.close();
+  }
+});
+
+test('a ticket is told as a case: the verdict, the points with their evidence, what to check, and the record', async () => {
+  const { stateDir, state, panel, ask } = await open();
+  try {
+    const one = async (id: string) => (await ask(`/api/tickets/${id}`)).json();
+
+    const proven = await one('T5');
+    assert.deepEqual([proven.standing, proven.verdict, proven.summary, proven.toCheck], ['proven', 'Proven. Nothing is left for you to check.', 'total() subtracts, with a test that shows it.', []]);
+    assert.deepEqual(proven.points.map((point: Record<string, unknown>) => [point.id, point.evidence, point.test]), [['P1', 'shown', 'test/total.test.js'], ['P2', 'read', undefined]]);
+    assert.equal(proven.established.length, 4);
+    assert.deepEqual([proven.proof.pass, proven.proof.clean, proven.proof.without.outcome, proven.local], [true, true, 'failed', false]);
+    assert.deepEqual(proven.record, { turns: 1, sentBack: 0, ms: 9000, models: ['opus'] });
+
+    const check = await one('T9');
+    const found = caseOf(CHECK);
+    assert.deepEqual([check.standing, check.verdict, check.local, check.decided], ['check', `Ready, with ${found.toCheck.length} things to check yourself.`, true, false]);
+    assert.deepEqual([check.toCheck, check.established], [found.toCheck, found.established], 'the page says what the reply on the thread said');
+    assert.deepEqual(check.points.map((point: Record<string, unknown>) => point.evidence), ['read', 'unconfirmed']);
+    assert.deepEqual(check.asked, [{ kind: 'request', from: 'alice', text: 'task 9', at: '2026-01-01T12:00:09.000Z' }]);
+    assert.equal(check.writeUp, `# T9: task 9
+
+**Ready, with ${found.toCheck.length} things to check yourself.**
+
+total() subtracts now.
+
+## What was asked
+
+alice:
+
+> task 9
+
+- P1: total() subtracts. _(confirmed by the reviewer reading the code)_
+- P2: It is covered by a test. _(the reviewer could not confirm it)_
+
+## Check yourself
+
+${found.toCheck.map((item) => `- ${item}`).join('\n')}
+
+## Established
+
+${found.established.map((item) => `- ${item}`).join('\n')}
+
+## Record
+
+1 turn, 9s, 0 tokens, opus
+`);
+
+    // Work that stands still says why, with what its last check found and what went wrong in its last turn.
+    const blocked = await one('T3');
+    assert.deepEqual([blocked.standing, blocked.verdict, blocked.need.text, blocked.summary], ['not-ready', 'Not ready: blocked.', 'blocked it is', undefined]);
+    assert.deepEqual([blocked.proof.pass, blocked.points[0].evidence, blocked.established, blocked.toCheck], [false, 'unmet', [], []]);
+    assert.deepEqual(blocked.story.at(-1).trouble.map((trouble: { kind: string }) => trouble.kind), ['sent-back']);
+    assert.match(blocked.writeUp, /## What the last check found \(round 3\)\n\n- `npm test` failed\n- total\.js:2: It multiplies\.\n- P1 is not met: total\.js:2 still multiplies\.\n/);
+    const failed = await one('T4');
+    assert.deepEqual([failed.verdict, failed.proof, failed.story[0].trouble[0].kind], ['Not ready: failed.', undefined, 'error']);
+    assert.match(failed.story[0].trouble[0].detail ?? failed.story[0].trouble[0].what, /529/);
+
+    // While the work goes on, an earlier check judges nothing: the points wait, and the record says it was sent back.
+    const working = await one('T6');
+    assert.deepEqual([working.standing, working.verdict, working.proof, working.record.sentBack], ['working', 'Not ready yet: it is being worked on.', undefined, 1]);
+    assert.deepEqual(working.points, [{ id: 'P1', text: 'total() subtracts.' }]);
+    assert.deepEqual(working.story.map((turn: { steps: Array<{ title: string }> }) => turn.steps.map((step) => step.title)), [['The total multiplies. It should subtract.', 'The work did not pass, and was sent back'], ['Running the tests again.']]);
+    assert.deepEqual(working.budget, { used: 0, limit: 1000 });
+
+    assert.deepEqual([(await one('T8')).verdict, (await one('T7')).verdict, (await one('T1')).record.turns], ['Stopped before there was a result.', 'Not ready yet: it waits for an event, such as a CI result.', 0]);
+
+    // A ticket from before the result was kept is read from its trace, and one with nothing proven says so.
+    delete state.tickets.T5!.result;
+    delete state.tickets.T9!.result;
+    saveState(statePath(stateDir), state);
+    assert.deepEqual([(await one('T5')).standing, (await one('T9')).standing], ['proven', 'check']);
+    const queue = await (await ask('/api/overview')).json();
+    assert.deepEqual(queue.decide.map((row: Record<string, unknown>) => [row.standing, row.toCheck]), [['proven', 0], ['check', found.toCheck.length]]);
+    new Trace(stateDir).write('T2', { kind: 'start', inputs: ['request'] });
+    applyReport(state, 'T2', { kind: 'ready', summary: 'Nothing needed changing.', at: new Date().toISOString() });
+    saveState(statePath(stateDir), state);
+    const bare = await one('T2');
+    assert.deepEqual([bare.standing, bare.verdict, bare.local], ['unproven', 'Ready, but stoXastic proved nothing about it.', false]);
+  } finally {
+    await panel.close();
+  }
+});
+
+test('the page is told what is new as it happens, and only that', async () => {
   const { stateDir, panel, ask } = await open();
   try {
     const trace = new Trace(stateDir);
-    trace.write('T6', { kind: 'start', inputs: ['request'] });
-    trace.write('T6', { kind: 'tool', name: 'Bash', input: 'npm test', ok: false, ms: 5 });
-    trace.write('T6', { kind: 'end', outcome: 'unproven', ms: 9 });
-    trace.write('T6', { kind: 'start', inputs: ['proof'] });
-    trace.write('T6', { kind: 'tool', name: 'Read', input: '<img src=x>', ok: true, ms: 1 });
-
-    const all = await (await ask('/api/overview')).json();
-    assert.equal(all.running, false);
-    assert.deepEqual(all.needs.map((ticket: { id: string }) => ticket.id), ['T1', 'T2', 'T3', 'T4', 'T5']);
-    assert.equal(all.working[0].now, undefined, 'nothing runs, so nothing is happening now');
-    assert.deepEqual([all.idle.length, all.ended[0].end, all.endedCount, all.today.limit], [1, 'stopped', 1, 5000]);
-
-    const one = await (await ask('/api/tickets/T6')).json();
-    assert.deepEqual(one.story.map((turn: { steps: Array<{ title: string }> }) => turn.steps.map((step) => step.title)), [['Ran the tests (failed)'], ['Read 1 file']]);
-    assert.equal(one.messages[0].text, 'task 6');
-    assert.deepEqual(one.budget, { used: 0, limit: 1000 });
-
     // Asked again with nothing new, it says only that.
     const first = await ask('/api/tickets/T6');
     const again = (etag: string) => fetch(first.url, { headers: { authorization: `Bearer ${new URL(panel.url).hash.slice(1)}`, 'if-none-match': etag } });
     assert.equal((await again(first.headers.get('etag')!)).status, 304);
+    trace.write('T6', { kind: 'tool', id: 'b', name: 'Bash', input: 'npm test', ok: true, ms: 900 });
     trace.write('T6', { kind: 'say', text: 'Found it.' });
     assert.equal((await again(first.headers.get('etag')!)).status, 200);
 
     const unlock = lock(stateDir);
     const live = await (await ask('/api/overview')).json();
-    assert.equal(live.working[0].now.doing, 'Found it.', 'what it is doing shows in the list');
+    assert.equal(live.coming[0].now.doing, 'Found it.', 'what it is doing shows in the list');
     trace.write('T6', { kind: 'tool', name: 'Read', input: 'a.ts', ok: true, ms: 1, spent: 700 });
     const counted = await (await ask('/api/overview')).json();
-    assert.deepEqual([counted.working[0].tokens, counted.today.used], [700, 700], 'tokens count while the turn runs');
+    assert.deepEqual([counted.coming[0].tokens, counted.today.used], [700, 700], 'tokens count while the turn runs');
     assert.equal((await (await ask('/api/tickets/T6')).json()).budget.used, 700);
     unlock();
-
-    assert.deepEqual(await (await ask('/api/tickets/T6/change')).json(), { diff: '', findings: [] });
-    saveChange(stateDir, 'T6', 'diff --git a/a b/a\n');
-    trace.write('T6', { kind: 'proof', pass: true, round: 1, failed: [], ms: 1, verdict: { pass: true, summary: 'Good.', findings: [{ severity: 'note', where: 'a:1', what: 'Nice.' }] } });
-    const change = await (await ask('/api/tickets/T6/change')).json();
-    assert.deepEqual([change.diff, change.findings[0].what], ['diff --git a/a b/a\n', 'Nice.']);
-    assert.equal((await (await ask('/api/stats')).json()).models[0].tickets, 1);
 
     // A state file that cannot be read is said, and does not bring the panel down.
     writeFileSync(statePath(stateDir), '{"version": 2, "tick');
     assert.equal((await ask('/api/overview')).status, 500);
     assert.equal((await ask('/', {}, '')).status, 200);
+  } finally {
+    await panel.close();
+  }
+});
+
+test('a change is read in three parts, with what was found and flagged in it', async () => {
+  const { stateDir, panel, ask } = await open();
+  try {
+    assert.deepEqual(await (await ask('/api/tickets/T7/change')).json(), { diff: '', parts: {}, findings: [], flags: [] });
+    const change = await (await ask('/api/tickets/T9/change')).json();
+    assert.equal(change.diff, DIFF);
+    assert.deepEqual(change.parts, { 'total.js': 'source', 'test/total.test.js': 'tests', 'package.json': 'checks' });
+    assert.deepEqual([change.findings.map((found: { what: string }) => found.what), change.flags.map((flag: { id: string; asked?: boolean }) => [flag.id, flag.asked])], [['Order matters here.'], [['F1', true], ['F2', undefined]]]);
+
+    // Where the survey said the tests are, they are told apart by that too.
+    mkdirSync(join(stateDir, 'knowledge'), { recursive: true });
+    writeFileSync(join(stateDir, 'knowledge', 'repo.json'), JSON.stringify({ tests: ['total.js'] }));
+    assert.equal((await (await ask('/api/tickets/T9/change')).json()).parts['total.js'], 'tests');
+  } finally {
+    await panel.close();
+  }
+});
+
+test('finished work with no pull request waits for a decision until a person says it is taken', async () => {
+  const { stateDir, panel, ask } = await open();
+  try {
+    const before = readFileSync(statePath(stateDir), 'utf8');
+    const decide = async () => (await (await ask('/api/overview')).json()).decide.map((row: { id: string }) => row.id);
+    assert.equal((await ask('/api/tickets/T9/decided')).status, 405, 'looking at it decides nothing');
+    assert.equal((await ask('/api/tickets/T5/decided', { method: 'POST' })).status, 409, 'a pull request says for itself when it is decided');
+    assert.equal((await ask('/api/tickets/T6/decided', { method: 'POST' })).status, 409);
+
+    assert.deepEqual(await (await ask('/api/tickets/T9/decided', { method: 'POST' })).json(), { decided: true });
+    assert.deepEqual(await decide(), ['T5']);
+    const all = await (await ask('/api/overview')).json();
+    assert.deepEqual(all.earlier.map((row: { id: string }) => row.id), ['T9', 'T8']);
+    assert.equal((await (await ask('/api/tickets/T9')).json()).decided, true);
+
+    // It is the panel's own note. The state stoXastic works from is never written.
+    assert.equal(readFileSync(join(stateDir, 'panel.json'), 'utf8'), '{"decided":["T9"]}');
+    assert.equal(readFileSync(statePath(stateDir), 'utf8'), before);
+
+    await ask('/api/tickets/T9/undecided', { method: 'POST' });
+    assert.deepEqual(await decide(), ['T5', 'T9']);
+    writeFileSync(join(stateDir, 'panel.json'), 'not json');
+    assert.deepEqual(await decide(), ['T5', 'T9'], 'a note that cannot be read is no note');
   } finally {
     await panel.close();
   }
@@ -141,7 +268,7 @@ test('a panel that was never built says how to build it', async () => {
 test('a ticket is looked up by its id, never by a path', async () => {
   const { panel, ask } = await open();
   try {
-    for (const path of ['/api/tickets/T99', '/api/tickets/..%2Fstate', '/api/tickets/__proto__', '/api/tickets/T1%2F..%2FT2', '/api/tickets/%', '/api/tickets/T1/changes', '/api/nothing', '/state.json', '/notes.txt', '/assets/..%2Findex.html', '/t/T1/nothing']) {
+    for (const path of ['/api/tickets/T99', '/api/tickets/..%2Fstate', '/api/tickets/__proto__', '/api/tickets/T1%2F..%2FT2', '/api/tickets/%', '/api/tickets/T1/changes', '/api/stats', '/api/nothing', '/state.json', '/panel.json', '/notes.txt', '/assets/..%2Findex.html', '/t/T1/nothing', '/t/T6/changes', '/insights']) {
       assert.equal((await ask(path)).status, 404, path);
     }
   } finally {

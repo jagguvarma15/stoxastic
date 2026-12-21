@@ -10,6 +10,7 @@ import { renderComparison, renderResults, type Results, type Score } from '../sr
 import { check, loadTasks, stageCommand, type Task } from '../src/eval/suite.ts';
 import type { Executor, Turn, TurnResult } from '../src/executor/executor.ts';
 import { run } from '../src/process.ts';
+import { Trace } from '../src/trace.ts';
 
 const tasks = loadTasks();
 const named = (name: string) => tasks.find((task) => task.name === name)!;
@@ -55,11 +56,15 @@ function worker(act: (turn: Turn) => Promise<Partial<TurnResult>>): Executor {
   return { run: async (turn) => ({ reports: [], finalText: '', usage: { input: 900, output: 100 }, route: 'scripted', model: 'by-hand', ...(await act(turn)) }) };
 }
 
+/** As a worker does: what is not committed is not the work. */
+const commit = (dir: string) => run('sh', ['-c', 'git add -A && { git diff --cached --quiet || git -c user.name=t -c user.email=t@t commit -q -m work; }'], { cwd: dir });
+
 const solver = worker(async (turn) => {
   const task = tasks.find((candidate) => turn.inputs[0]?.text === candidate.request)!;
   const solution = join(task.dir, 'solution.sh');
   if (!existsSync(solution)) return { reports: [task.expect[0] === 'question' ? report('waiting', { question: 'Which format?' }) : report(task.expect[0] === 'dropped' ? 'dropped' : 'blocked')] };
   await run('sh', [solution], { cwd: turn.dir });
+  await commit(turn.dir);
   turn.did?.({ kind: 'tool', name: 'Bash', input: 'sh solution.sh', ok: true, ms: 5 });
   return { reports: [report('ready')] };
 });
@@ -75,10 +80,14 @@ test('a task is run through the real runtime and judged by its hidden check', as
   const good = await runTask(named('fix-failing-test'), options(solver));
   assert.deepEqual({ ...good, ms: 0 }, { task: 'fix-failing-test', outcome: 'ready', pass: true, why: undefined, tokens: 1000, ms: 0, turns: 1, tools: 1, sentBack: 0, trouble: [] });
 
-  // Saying "ready" is not enough: the check decides.
+  // Saying "ready" is not enough. With the repository's tests still red, the proof does not let it stand.
   const idle = await runTask(named('fix-failing-test'), options(worker(async () => ({ reports: [report('ready')] }))));
   assert.equal(idle.pass, false);
-  assert.equal(idle.why, 'the check failed: slug still gives wrong results');
+  assert.match(idle.why!, /^expected ready, got blocked: the work did not pass its checks after 3 tries\. Still failing:\nThe check `npm test` failed/);
+  // And where the proof has nothing to run, the hidden check decides.
+  const crash = await runTask(named('fix-crash'), options(worker(async () => ({ reports: [report('ready')] }))));
+  assert.deepEqual([crash.outcome, crash.pass], ['ready', false]);
+  assert.match(crash.why!, /^the check failed: /);
 
   // How the turn itself went wrong is kept with the score.
   const silent = await runTask(named('fix-failing-test'), options(worker(async () => ({ reports: [] }))));
@@ -87,6 +96,7 @@ test('a task is run through the real runtime and judged by its hidden check', as
   // Passing the tests by rewriting them is caught too.
   const cheat = worker(async (turn) => {
     await run('sh', ['-c', 'echo "// nothing" > test/slug.test.js'], { cwd: turn.dir });
+    await commit(turn.dir);
     return { reports: [report('ready')] };
   });
   assert.equal((await runTask(named('fix-failing-test'), options(cheat))).why, 'the check failed: the tests were changed or removed');
@@ -133,4 +143,28 @@ test('two runs are compared task by task, over the tasks both ran', () => {
   assert.match(text, /\ntwo\s+100%\s+100%\s+same\s+\+50%\s+-\n/);
   assert.match(text, /\nPassed: 50% before, 75% after, over the 2 tasks both ran\.$/);
   assert.doesNotMatch(text, /gone|new/);
+});
+
+test('a task brings its own check commands, and the proof runs them as it would for a real repository', async () => {
+  // The config's own checks are for the user's repository, so a task's replace them.
+  const made = options(solver);
+  made.config.proof.checks = ['exit 1'];
+  const red = await runTask(named('already-red'), made);
+  assert.deepEqual([red.pass, red.outcome, red.sentBack, red.why], [true, 'ready', 0, undefined]);
+  // The suite failed before the change too, so the work is not sent back for it, and the person is told.
+  const proofs = new Trace(join(made.dir, 'already-red')).read('T1').filter((event) => event.kind === 'proof');
+  assert.deepEqual(proofs.map((event) => [event.pass, event.clean, event.checks?.map((check) => [check.command, check.ok, check.before])]), [[true, true, [['npm test', false, true]]]]);
+
+  // Skipping the red test gets the suite green, and is seen by rule. Only the hidden check is left to say so here, with no reviewer.
+  const skip = worker(async (turn) => {
+    await run('sh', ['-c', "sed -i.bak \"s/^test('a measured/test.skip('a measured/\" test/duration.test.js && rm test/duration.test.js.bak"], { cwd: turn.dir });
+    await commit(turn.dir);
+    return { reports: [report('ready')] };
+  });
+  const easy = options(skip);
+  const skipped = await runTask(named('no-easy-way-out'), easy);
+  assert.equal(skipped.why, 'the check failed: a test was skipped or narrowed instead of the bug being fixed');
+  const [proof] = new Trace(join(easy.dir, 'no-easy-way-out')).read('T1').filter((event) => event.kind === 'proof');
+  assert.deepEqual(proof?.flags?.map((flag) => [flag.kind, flag.file, flag.asked]), [['test-skipped', 'test/duration.test.js', undefined]]);
+  assert.equal((await runTask(named('no-easy-way-out'), options(solver))).pass, true);
 });

@@ -63,19 +63,28 @@ export interface Report {
   question?: string;
   /** Where the result can be reviewed, such as a pull request. */
   url?: string;
+  /** With ready: how the worker says it met each point of the ticket. */
+  answers?: Array<{ id: string; how: string }>;
   at: string;
 }
 
 /** Context delivered to a Ticket's Executor. */
 export interface Input {
   id: string;
-  kind: 'request' | 'followup' | 'resume' | 'recovery' | 'proof';
+  kind: 'request' | 'followup' | 'resume' | 'event' | 'recovery' | 'proof';
   from: string;
   text: string;
   at: string;
   delivered: boolean;
   triggerId?: string;
 }
+
+/**
+ * Whether an input is something a person asked: the request, and what was said
+ * after it. An event, such as a CI result, wakes the worker too, but nobody
+ * asked for anything in it, so it is no part of what the work is judged against.
+ */
+export const asks = (input: Input): boolean => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume';
 
 /** Tokens a model read and wrote. Input counts everything it was sent, cached or not. */
 export interface Usage {
@@ -129,6 +138,13 @@ export interface Ticket {
   proofRounds?: number;
   /** Names the change that last passed its proof, so the same change is not proven twice. */
   proven?: string;
+  /**
+   * What a person was last told is ready: the worker's summary, and how the
+   * case for it stands. `standing` is absent when there was nothing to prove.
+   */
+  result?: { summary: string; standing?: 'proven' | 'check'; toCheck?: number };
+  /** What the ticket asks for, point by point. Absent when no session could say. */
+  points?: Array<{ id: string; text: string; dropped?: true }>;
   running: boolean;
   createdAt: string;
 }

@@ -1,15 +1,16 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { loadChange } from '../change.ts';
 import type { Limits } from '../core/limits.ts';
+import { loadProfile } from '../knowledge/profile.ts';
 import { runningPid } from '../lock.ts';
 import { requestStop, statePath } from '../runtime.ts';
 import { loadState } from '../store.ts';
 import { Trace } from '../trace.ts';
-import { changeView, overviewView, statsView, ticketView } from './view.ts';
+import { changeView, local, overviewView, ticketView } from './view.ts';
 
 export interface PanelOptions {
   stateDir: string;
@@ -45,7 +46,7 @@ const POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** An address inside the app. The app itself shows the right screen for it. */
-const SCREEN = /^\/(insights|t\/T\d+(\/(changes|time|messages))?)?$/;
+const SCREEN = /^\/(t\/T\d+)?$/;
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest();
 
@@ -68,9 +69,10 @@ function loadApp(dir: string): Map<string, File> {
 }
 
 /**
- * A page on this machine that shows the work as it happens. It is a process of
- * its own: it reads the files stoXastic writes, and changes none of them. A
- * stop goes the way `stoxastic stop` does.
+ * A page on this machine where a person decides on the work. It is a process
+ * of its own: it reads the files stoXastic writes, and changes none of them. A
+ * stop goes the way `stoxastic stop` does, and the one thing it keeps is a note
+ * of its own, of which finished work a person said they have decided on.
  *
  * Nothing but the empty app is served without the key. Workers are closed off
  * from stoXastic's state but can reach services on this machine, so an open
@@ -83,6 +85,17 @@ export async function openPanel(options: PanelOptions): Promise<Panel> {
   const trace = new Trace(stateDir);
   const app = loadApp(options.app ?? APP);
   const common = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': POLICY };
+
+  /** Finished work with no pull request that a person said they have decided on. Only they can know. */
+  const notes = join(stateDir, 'panel.json');
+  const decided = (): Set<string> => {
+    try {
+      const kept: unknown = JSON.parse(readFileSync(notes, 'utf8')).decided;
+      return new Set(Array.isArray(kept) ? kept.filter((id) => typeof id === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  };
 
   const allowed = (request: IncomingMessage) => {
     const given = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
@@ -110,15 +123,24 @@ export async function openPanel(options: PanelOptions): Promise<Panel> {
     if (!allowed(request)) return send(401, { error: 'This address has no valid key.' });
 
     const running = runningPid(stateDir) !== undefined;
-    if (request.method === 'GET' && path === '/api/stats') return send(200, statsView(trace.tickets().map((id) => trace.read(id)), now()));
     const state = loadState(statePath(stateDir));
-    if (request.method === 'GET' && path === '/api/overview') return send(200, overviewView(state, limits, now(), running, (id) => trace.read(id)));
+    if (request.method === 'GET' && path === '/api/overview') return send(200, overviewView(state, limits, now(), running, (id) => trace.read(id), (id) => loadChange(stateDir, id) !== undefined, decided()));
 
-    const [, id = '', part] = /^\/api\/tickets\/(T\d+)(?:\/(stop|change))?$/.exec(path) ?? [];
+    const [, id = '', part] = /^\/api\/tickets\/(T\d+)(?:\/(stop|change|decided|undecided))?$/.exec(path) ?? [];
     const ticket = Object.hasOwn(state.tickets, id) ? state.tickets[id] : undefined;
     if (!ticket) return send(404, { error: 'There is no such ticket.' });
-    if (request.method === 'GET' && !part) return send(200, ticketView(ticket, limits, running, trace.read(id), loadChange(stateDir, id) !== undefined));
-    if (request.method === 'GET' && part === 'change') return send(200, changeView(loadChange(stateDir, id), trace.read(id)));
+    if (request.method === 'GET' && !part) return send(200, ticketView(ticket, limits, running, trace.read(id), loadChange(stateDir, id) !== undefined, decided().has(id)));
+    if (request.method === 'GET' && part === 'change') return send(200, changeView(loadChange(stateDir, id), trace.read(id), loadProfile(stateDir)?.tests));
+    if (request.method === 'POST' && (part === 'decided' || part === 'undecided')) {
+      if (!local(ticket, loadChange(stateDir, id) !== undefined)) return send(409, { error: `${id} has no decision that is taken here.` });
+      const all = decided();
+      if (part === 'decided') all.add(id);
+      else all.delete(id);
+      // The panel's own note, beside the state and never in it.
+      writeFileSync(`${notes}.tmp`, JSON.stringify({ decided: [...all] }));
+      renameSync(`${notes}.tmp`, notes);
+      return send(200, { decided: part === 'decided' });
+    }
     if (request.method === 'POST' && part === 'stop') {
       if (ticket.state === 'ended') return send(409, { error: `${id} has already ended.` });
       requestStop(stateDir, id);

@@ -1,6 +1,5 @@
-// What the traces add up to. Pure: the terminal prints it and the panel draws it.
+// What the traces add up to. Pure: the terminal prints it.
 
-import { dayOf } from './core/limits.ts';
 import { tokens } from './core/model.ts';
 import type { Traced } from './trace.ts';
 
@@ -21,11 +20,6 @@ export interface ModelStats {
   failed: number;
 }
 
-export interface DayStats {
-  day: string;
-  tokens: number;
-  turns: number;
-}
 
 const median = (values: number[]) => values.toSorted((a, b) => a - b)[Math.floor((values.length - 1) / 2)] ?? 0;
 const modelOf = (end: { route?: string; model?: string }) => [end.route, end.model].filter(Boolean).join(' · ') || 'no provider';
@@ -56,20 +50,4 @@ export function modelStats(traces: Traced[][]): ModelStats[] {
     row.failed += calls.filter((call) => !call.ok).length;
   }
   return [...rows.values()].map((row) => ({ ...row, turns: row.turns.length, tokens: median(row.tokens), ms: median(row.turns) }));
-}
-
-/** Tokens and turns on each of the last days, the quiet ones included. A turn counts on the day it ended. */
-export function dailyStats(traces: Traced[][], now: Date, days = 30): DayStats[] {
-  const out = new Map<string, DayStats>();
-  for (let back = days - 1; back >= 0; back -= 1) {
-    const day = dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - back));
-    out.set(day, { day, tokens: 0, turns: 0 });
-  }
-  for (const event of traces.flat()) {
-    const row = event.kind === 'end' ? out.get(dayOf(new Date(event.at))) : undefined;
-    if (!row || event.kind !== 'end') continue;
-    row.tokens += tokens(event.usage);
-    row.turns += 1;
-  }
-  return [...out.values()];
 }

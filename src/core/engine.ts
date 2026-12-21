@@ -169,7 +169,7 @@ function event(state: State, trigger: Trigger, now: string): Disposition {
   if (kind === 'ci') {
     const open = following.filter((ticket) => ticket.state === 'open');
     if (open.length === 0) return record(state, trigger, 'ignore', 'no open work follows this pull request', now);
-    for (const ticket of open) addInput(state, ticket, 'followup', 'ci', trigger.text, now, trigger.id);
+    for (const ticket of open) addInput(state, ticket, 'event', 'ci', trigger.text, now, trigger.id);
     return record(state, trigger, 'event', trigger.text, now, open.map((ticket) => ticket.id));
   }
 
@@ -297,12 +297,16 @@ export function disprove(state: State, ticketId: string, findings: string, round
   return true;
 }
 
-/** The work passed its proof: the next failure starts counting from one. `digest` names the change that passed. */
-export function proven(state: State, ticketId: string, digest?: string): void {
+/**
+ * The work passed its proof: the next failure starts counting from one.
+ * `digest` names the change that passed, and `result` is what a person is told of it.
+ */
+export function proven(state: State, ticketId: string, digest?: string, result?: Ticket['result']): void {
   const ticket = state.tickets[ticketId];
   if (!ticket) return;
   delete ticket.proofRounds;
   if (digest) ticket.proven = digest;
+  if (result) ticket.result = result;
 }
 
 export function interrupt(state: State, ticketId: string, why: string, now = clock()): void {

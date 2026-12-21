@@ -124,7 +124,7 @@ function setup(extra: Partial<Config> = {}) {
     home: stateDir,
     sandbox: { enabled: false, network: [], deny: [], write: [] },
     knowledge: { auto: true },
-    proof: { checks: [], review: false, rounds: 3, checkMinutes: 1 },
+    proof: { checks: [], review: false, rounds: 3, checkMinutes: 1, clean: false, points: false },
     models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [] },
     sources: { local: { allow: ['alice'] } },
@@ -237,7 +237,7 @@ test('a setup that fails is said to the worker, and the checks learned are the o
 
   assert.match(executor.prompts[0]!, /stoXastic tried to set up your directory, and `echo "no lockfile" >&2; exit 1` failed:\nno lockfile\nSet it up yourself before you build or test\./);
   assert.match(executor.prompts[1]!, /The check `grep -q "a - b" total\.js` failed when stoXastic ran it/);
-  assert.deepEqual(replies().slice(1), ['T1 is ready: Subtracts.\nChecked: `grep -q "a - b" total.js` passed.']);
+  assert.deepEqual(replies().slice(1), ['T1 is ready: Subtracts.\nChecked: `grep -q "a - b" total.js` passed.\nCheck 2 things yourself:\n- No test was added or changed.\n- No second session reviewed the change: reviews are switched off.']);
 });
 
 test('a note is written down at once and used only after its work is merged, or a person keeps it', async () => {

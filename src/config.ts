@@ -68,6 +68,10 @@ const schema = z.object({
       rounds: z.number().int().min(1).default(3),
       /** How long one check command may run. */
       checkMinutes: z.number().positive().default(15),
+      /** Run the checks on a clean copy of what was committed, not in the worker's own directory. */
+      clean: z.boolean().default(true),
+      /** Have a fresh session split each request into points the work is judged against. */
+      points: z.boolean().default(true),
     })
     .strict()
     .prefault({}),
@@ -203,7 +207,7 @@ export function exampleConfig(): string {
       concurrency: 2,
       pollSeconds: 30,
       limits: { turnMinutes: 60, ticketTokens: 20_000_000, dailyTokens: 200_000_000 },
-      proof: { checks: [], review: true, rounds: 3, checkMinutes: 15 },
+      proof: { checks: [], review: true, rounds: 3, checkMinutes: 15, clean: true, points: true },
       sandbox: { enabled: true, network: [], deny: [], write: [] },
       knowledge: { auto: true },
       models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } }, roles: { survey: { effort: 'low' } } },

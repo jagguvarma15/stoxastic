@@ -1,18 +1,21 @@
 import { Switch } from '@base-ui/react/switch';
 import { Link, Outlet, useNavigate, useParams } from '@tanstack/react-router';
-import { ChartNoAxesColumn, House, Search } from 'lucide-react';
+import { Inbox, Search } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Refused, useOverview, type OverviewView } from './api.ts';
 import { compact } from './format.ts';
-import { canNotify, setNotices, useNeedNotices, useNotices } from './notify.ts';
-import { Command, Empty, Mark, standing } from './parts.tsx';
+import { canNotify, setNotices, useNotices, useWaitingNotices } from './notify.ts';
+import { Command, decision, Empty, Mark, standing } from './parts.tsx';
 
 const Palette = lazy(() => import('./palette.tsx'));
 
-type Row = OverviewView['needs'][number] | OverviewView['working'][number] | OverviewView['ended'][number];
+type Row = OverviewView['earlier'][number] & Partial<Pick<OverviewView['decide'][number], 'standing' | 'toCheck'>>;
 
 /** The tickets in the order the list shows them, which is the order the keyboard walks. */
-export const inOrder = (all: OverviewView): Row[] => [...all.needs, ...all.working, ...all.idle, ...all.ended];
+export const inOrder = (all: OverviewView): Row[] => [...all.decide, ...all.answer, ...all.coming, ...all.earlier];
+
+/** How a row stands: by the case for it when it waits for a decision, and by its stage otherwise. */
+export const standingOf = (row: Row, running: boolean) => (row.standing && decision(row.standing, row.toCheck ?? 0)) || standing(row, running);
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
@@ -22,7 +25,7 @@ export function Shell() {
   const { id } = useParams({ strict: false });
   const [searching, setSearching] = useState(false);
   const open = useCallback((ticket: string) => void navigate({ to: '/t/$id', params: { id: ticket } }), [navigate]);
-  useNeedNotices(data?.needs, open);
+  useWaitingNotices(data, open);
 
   useEffect(() => {
     const pressed = (event: KeyboardEvent) => {
@@ -55,8 +58,9 @@ export function Shell() {
             <button type="button" onClick={() => setSearching(true)} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-soft hover:bg-raised">
               <Search size={16} aria-hidden /> Search <kbd className="ml-auto font-mono text-label text-faint">⌘K</kbd>
             </button>
-            <Place to="/" Icon={House}>Home</Place>
-            <Place to="/insights" Icon={ChartNoAxesColumn}>Insights</Place>
+            <Link to="/" activeOptions={{ exact: true }} className="flex h-8 items-center gap-2.5 rounded-md px-2 text-soft hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium aria-[current=page]:text-ink">
+              <Inbox size={16} aria-hidden /> Queue
+            </Link>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">{data && <Tickets all={data} />}</div>
           {data && <Foot all={data} />}
@@ -65,7 +69,6 @@ export function Shell() {
           <div className="flex items-center gap-1 border-b border-line px-3 py-2 md:hidden">
             <Link to="/" className="mr-auto px-1 font-semibold">stoXastic</Link>
             <button type="button" aria-label="Search" onClick={() => setSearching(true)} className="grid size-10 place-items-center rounded-md text-soft"><Search size={18} aria-hidden /></button>
-            <Link to="/insights" aria-label="Insights" className="grid size-10 place-items-center rounded-md text-soft"><ChartNoAxesColumn size={18} aria-hidden /></Link>
           </div>
           <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8"><Outlet /></div>
         </main>
@@ -75,27 +78,19 @@ export function Shell() {
   );
 }
 
-function Place({ to, Icon, children }: { to: '/' | '/insights'; Icon: typeof House; children: string }) {
-  return (
-    <Link to={to} activeOptions={{ exact: true }} className="flex h-8 items-center gap-2.5 rounded-md px-2 text-soft hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium aria-[current=page]:text-ink">
-      <Icon size={16} aria-hidden /> {children}
-    </Link>
-  );
-}
-
 function Tickets({ all }: { all: OverviewView }) {
-  const groups: Array<[string, Row[]]> = [['Needs you', all.needs], ['In progress', all.working], ['Waiting on events', all.idle], ['Ended', all.ended]];
+  const groups: Array<[string, Row[]]> = [['Decide', all.decide], ['Needs an answer', all.answer], ['Coming', all.coming], ['Earlier', all.earlier]];
   return groups.map(([name, rows]) => rows.length > 0 && (
     <section key={name} aria-label={name} className="mt-3">
-      <h2 className="flex justify-between px-2 pb-1 text-label font-medium text-faint">{name} <span className="tabular-nums">{name === 'Ended' ? all.endedCount : rows.length}</span></h2>
+      <h2 className="flex justify-between px-2 pb-1 text-label font-medium text-faint">{name} <span className="tabular-nums">{name === 'Earlier' ? all.earlierCount : rows.length}</span></h2>
       <ul>
         {rows.map((row) => (
           <li key={row.id}>
             <Link to="/t/$id" params={{ id: row.id }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium">
-              <Mark of={standing(row, all.running)} />
+              <Mark of={standingOf(row, all.running)} />
               <span className="min-w-0 flex-1 truncate">{row.title}</span>
               <span className="font-mono text-label text-faint">{row.id}</span>
-              <span className="sr-only">{standing(row, all.running).label}</span>
+              <span className="sr-only">{standingOf(row, all.running).label}</span>
             </Link>
           </li>
         ))}
@@ -121,7 +116,7 @@ function Foot({ all }: { all: OverviewView }) {
       </div>
       {canNotify && (
         <label className="flex items-center justify-between gap-3">
-          Notify me when I am needed
+          Notify me when a decision waits
           <Switch.Root checked={notices} onCheckedChange={(on) => void setNotices(on)} className="flex h-4.5 w-8 shrink-0 items-center rounded-full bg-faint p-0.5 transition-colors data-checked:bg-live">
             <Switch.Thumb className="size-3.5 rounded-full bg-surface transition-transform data-checked:translate-x-3.5" />
           </Switch.Root>
@@ -145,4 +140,4 @@ function Notices({ data, error }: { data?: OverviewView; error: Error | null }) 
   );
 }
 
-export const Lost = () => <Empty title="There is nothing at this address"><Link to="/" className="underline">Go to Home</Link></Empty>;
+export const Lost = () => <Empty title="There is nothing at this address"><Link to="/" className="underline">Go to the queue</Link></Empty>;

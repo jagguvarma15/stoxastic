@@ -1,14 +1,18 @@
 import { QueryClient, useQuery } from '@tanstack/react-query';
-import type { ChangeView, OverviewView, StatsView, TicketView } from '../../src/panel/view.ts';
+import type { ChangeView, OverviewView, TicketView } from '../../src/panel/view.ts';
 import { key } from './key.ts';
 import { useNotices } from './notify.ts';
 
-export type { ChangeView, OverviewView, StatsView, TicketView };
+export type { ChangeView, OverviewView, TicketView };
+export type Standing = TicketView['standing'];
+export type Point = TicketView['points'][number];
+export type Proof = NonNullable<TicketView['proof']>;
 export type Story = TicketView['story'];
 export type Turn = Story[number];
 export type Step = Turn['steps'][number];
 export type Call = Step['calls'][number];
 export type Finding = ChangeView['findings'][number];
+export type Flag = ChangeView['flags'][number];
 
 /** The panel answered, and the answer was no. */
 export class Refused extends Error {
@@ -45,6 +49,7 @@ export const useTicket = (id: string) => useQuery({ queryKey: ['ticket', id], qu
 
 export const useChange = (id: string) => useQuery({ queryKey: ['change', id], queryFn: () => ask<ChangeView>(`/api/tickets/${id}/change`), refetchInterval: 3000 });
 
-export const useStats = () => useQuery({ queryKey: ['stats'], queryFn: () => ask<StatsView>('/api/stats'), refetchInterval: 10_000 });
-
 export const stopTicket = (id: string) => ask<{ running: boolean }>(`/api/tickets/${id}/stop`, 'POST');
+
+/** Say that the decision on finished work with no pull request is taken, or that it is not after all. */
+export const decideTicket = (id: string, decided: boolean) => ask<{ decided: boolean }>(`/api/tickets/${id}/${decided ? 'decided' : 'undecided'}`, 'POST');

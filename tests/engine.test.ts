@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyReport, hold, interrupt, intake, linkPullRequests, pending, recover, requestText, stopTicket } from '../src/core/engine.ts';
 import { gate, makePolicy } from '../src/core/gate.ts';
-import { emptyState, stage, type PullRequest, type Report, type State, type Trigger } from '../src/core/model.ts';
+import { asks, emptyState, stage, type PullRequest, type Report, type State, type Trigger } from '../src/core/model.ts';
 import { migrate } from '../src/store.ts';
 
 const policy = makePolicy({ chat: ['Alice'] });
@@ -257,7 +257,8 @@ test('CI results wake the work following the pull request, once each, without gr
   const state = withPullRequest();
   assert.equal(intake(state, ci('failure'), policy)?.kind, 'event', 'CI needs no allowed sender');
   assert.equal(intake(state, ci('failure'), policy), null, 'the same result twice wakes it once');
-  assert.deepEqual(pending(state)[0]!.inputs.filter((input) => !input.delivered).map((input) => input.text), ['CI failure']);
+  assert.deepEqual(pending(state)[0]!.inputs.filter((input) => !input.delivered).map((input) => [input.kind, input.text]), [['event', 'CI failure']]);
+  assert.deepEqual(pending(state)[0]!.inputs.filter(asks).map((input) => input.kind), ['request'], 'a CI result is nothing a person asked');
 
   const other = trigger({ id: 'ci:elsewhere', thread: 'acme/app#99', actor: { id: 'github', bot: true }, addressed: null, event: { kind: 'ci', conclusion: 'failure', sha: 'x' } });
   assert.equal(intake(state, other, policy)?.kind, 'ignore', 'CI on a pull request no ticket follows');
@@ -328,4 +329,10 @@ test('a state file from version 1 loads', () => {
   assert.equal(state.version, 2);
   assert.deepEqual([state.tickets.T1!.threads, state.tickets.T1!.branch, state.tickets.T1!.prs], [['room-1'], 'stoxastic/t1-fix', []]);
   assert.throws(() => migrate({ version: 9, tickets: {} }), /newer stoXastic/);
+});
+
+test('a CI result kept as a follow-up by an older version loads as an event, and a person named ci keeps their say', () => {
+  const input = (from: string, triggerId: string) => ({ id: 'I1', kind: 'followup', from, text: 'x', at: 'now', delivered: true, triggerId });
+  const state = migrate({ version: 2, tickets: { T1: { inputs: [input('ci', 'github:ci:2:abc:success'), input('ci', 'github:comment:7'), input('alice', 'github:comment:8')] } } });
+  assert.deepEqual(state.tickets.T1!.inputs.map((each) => each.kind), ['event', 'followup', 'followup']);
 });

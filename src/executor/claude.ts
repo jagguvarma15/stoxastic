@@ -293,9 +293,13 @@ export class ClaudeExecutor implements Executor {
         summary: z.string().describe('What a person needs to know, in one to three plain sentences. No internal jargon.'),
         question: z.string().optional().describe('One concrete question a person must answer. Ask at most one.'),
         url: z.string().optional().describe('Where the result can be reviewed, such as a pull request URL. Omit if there is none.'),
+        points: z
+          .array(z.object({ id: z.string().describe('The point, such as P2.'), how: z.string().describe('How you met it and what shows it: the test, by file and name, or the command you ran and what it printed.') }))
+          .optional()
+          .describe('With ready, when the ticket lists points: one entry for every point.'),
       },
-      async (args) => {
-        reports.push({ ...args, at: new Date().toISOString() });
+      async ({ points, ...args }) => {
+        reports.push({ ...args, ...(points?.length && { answers: points }), at: new Date().toISOString() });
         return { content: [{ type: 'text', text: 'Recorded.' }] };
       },
     );
