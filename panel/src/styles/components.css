@@ -1,0 +1,306 @@
+/*
+ * The pieces every screen is built from, each drawn as Primer specifies it.
+ * The React side of each is in panel/src/ui. They sit in the components layer,
+ * so a utility class on an element still has the last word.
+ */
+@layer components {
+  /* Button. Primer's medium control is 32px high, its small one 28px. */
+  .btn {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: var(--control-medium-gap);
+    height: var(--control-medium-size);
+    padding-inline: var(--control-medium-paddingInline-normal);
+    border: var(--borderWidth-thin) solid var(--button-default-borderColor-rest);
+    border-radius: var(--borderRadius-medium);
+    background: var(--button-default-bgColor-rest);
+    box-shadow: var(--button-default-shadow-resting);
+    color: var(--button-default-fgColor-rest);
+    font-size: var(--text-body);
+    font-weight: 500;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    user-select: none;
+    transition: background-color 80ms cubic-bezier(0.33, 1, 0.68, 1), border-color 80ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  .btn > svg { flex-shrink: 0; color: var(--ink-soft); }
+  .btn:hover { background: var(--button-default-bgColor-hover); border-color: var(--button-default-borderColor-hover); }
+  .btn:active { background: var(--button-default-bgColor-active); border-color: var(--button-default-borderColor-active); }
+  .btn[aria-pressed='true'], .btn[aria-expanded='true'] { background: var(--button-default-bgColor-selected); }
+  .btn:focus-visible { outline-offset: -2px; border-radius: var(--borderRadius-medium); }
+  .btn[data-size='small'] { gap: var(--control-small-gap); height: var(--control-small-size); padding-inline: var(--control-small-paddingInline-condensed); font-size: var(--text-label); }
+  .btn[data-square] { width: var(--control-medium-size); padding-inline: 0; }
+  .btn[data-square][data-size='small'] { width: var(--control-small-size); }
+
+  .btn[data-variant='primary'] { border-color: var(--button-primary-borderColor-rest); background: var(--button-primary-bgColor-rest); color: var(--button-primary-fgColor-rest); }
+  .btn[data-variant='primary'] > svg { color: var(--button-primary-iconColor-rest); }
+  .btn[data-variant='primary']:hover { background: var(--button-primary-bgColor-hover); border-color: var(--button-primary-borderColor-hover); }
+  .btn[data-variant='primary']:active { background: var(--button-primary-bgColor-active); }
+
+  .btn[data-variant='danger'] { border-color: var(--button-danger-borderColor-rest); background: var(--button-danger-bgColor-rest); color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--button-danger-fgColor-rest)); }
+  .btn[data-variant='danger'] > svg { color: var(--button-danger-iconColor-rest); }
+  .btn[data-variant='danger']:hover { background: var(--button-danger-bgColor-hover); border-color: var(--button-danger-borderColor-hover); color: var(--button-danger-fgColor-hover); }
+  .btn[data-variant='danger']:hover > svg { color: var(--button-danger-iconColor-hover); }
+  .btn[data-variant='danger']:active { background: var(--button-danger-bgColor-active); color: var(--button-danger-fgColor-active); }
+
+  .btn[data-variant='invisible'] { border-color: var(--button-invisible-borderColor-rest); background: var(--button-invisible-bgColor-rest); box-shadow: none; color: var(--button-invisible-fgColor-rest); }
+  .btn[data-variant='invisible'] > svg { color: var(--button-invisible-iconColor-rest); }
+  .btn[data-variant='invisible']:hover { background: var(--button-invisible-bgColor-hover); }
+  .btn[data-variant='invisible']:active, .btn[data-variant='invisible'][aria-pressed='true'], .btn[data-variant='invisible'][aria-expanded='true'] { background: var(--button-invisible-bgColor-active); }
+
+  .btn:disabled, .btn[aria-disabled='true'] { border-color: var(--button-default-borderColor-disabled); background: var(--button-default-bgColor-disabled); box-shadow: none; color: var(--button-default-fgColor-disabled); cursor: not-allowed; }
+  .btn[data-variant='primary']:disabled { border-color: var(--button-primary-borderColor-disabled); background: var(--button-primary-bgColor-disabled); color: var(--button-primary-fgColor-disabled); }
+
+  /* Label: a small outlined word. State: the filled pill that heads a page, as "Open" and "Merged" do on GitHub. */
+  .label {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.25rem;
+    height: 1.25rem;
+    padding-inline: 0.4375rem;
+    border: var(--borderWidth-thin) solid var(--tone-line, var(--borderColor-default));
+    border-radius: var(--borderRadius-full);
+    color: var(--tone, var(--ink-soft));
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .state {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.25rem;
+    height: 2rem;
+    padding-inline: 0.75rem;
+    border-radius: var(--borderRadius-full);
+    background: var(--tone-strong, var(--bgColor-neutral-emphasis));
+    color: var(--fgColor-onEmphasis);
+    font-size: var(--text-body);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .state[data-size='small'] { height: 1.5rem; padding-inline: 0.5rem; font-size: var(--text-label); }
+
+  /* One state's four colors, for anything inside that is drawn by tone. */
+  [data-tone='live'] { --tone: var(--ink-live); --tone-muted: var(--bgColor-accent-muted); --tone-strong: var(--bgColor-accent-emphasis); --tone-line: var(--borderColor-accent-emphasis); --tone-edge: var(--borderColor-accent-muted); }
+  [data-tone='ask'] { --tone: var(--ink-ask); --tone-muted: var(--bgColor-attention-muted); --tone-strong: var(--bgColor-attention-emphasis); --tone-line: var(--borderColor-attention-emphasis); --tone-edge: var(--borderColor-attention-muted); }
+  [data-tone='bad'] { --tone: var(--ink-bad); --tone-muted: var(--bgColor-danger-muted); --tone-strong: var(--bgColor-danger-emphasis); --tone-line: var(--borderColor-danger-emphasis); --tone-edge: var(--borderColor-danger-muted); }
+  [data-tone='good'] { --tone: var(--ink-good); --tone-muted: var(--bgColor-success-muted); --tone-strong: var(--bgColor-success-emphasis); --tone-line: var(--borderColor-success-emphasis); --tone-edge: var(--borderColor-success-muted); }
+  [data-tone='done'] { --tone: var(--ink-done); --tone-muted: var(--bgColor-done-muted); --tone-strong: var(--bgColor-done-emphasis); --tone-line: var(--borderColor-done-emphasis); --tone-edge: var(--borderColor-done-muted); }
+  [data-tone='none'] { --tone: var(--ink-soft); --tone-muted: var(--bgColor-muted); --tone-strong: var(--bgColor-neutral-emphasis); --tone-line: var(--borderColor-default); --tone-edge: var(--borderColor-default); }
+  .tone { color: var(--tone, var(--ink-soft)); }
+
+  /* Counter: how many, beside a heading or a tab. */
+  .counter {
+    display: inline-block;
+    min-width: 1.25rem;
+    padding: 0 0.375rem;
+    border: var(--borderWidth-thin) solid var(--counter-borderColor);
+    border-radius: var(--borderRadius-full);
+    background: var(--counter-bgColor-muted);
+    color: var(--fgColor-default);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: 1.125rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Box: a bordered group with a header row and rows under it. */
+  .box { border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-medium); background: var(--bgColor-default); }
+  .box-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    border-bottom: var(--borderWidth-thin) solid var(--borderColor-default);
+    border-radius: calc(var(--borderRadius-medium) - 1px) calc(var(--borderRadius-medium) - 1px) 0 0;
+    background: var(--bgColor-muted);
+  }
+  .box-header:last-child { border-bottom: 0; border-radius: calc(var(--borderRadius-medium) - 1px); }
+  .box-row { padding: var(--row-block) 1rem; }
+  .box-row + .box-row, .box-rows > * + * { border-top: var(--borderWidth-thin) solid var(--borderColor-muted); }
+
+  /* Banner: one thing said above the rest, in the color of what it says. */
+  .banner {
+    padding: 1rem;
+    border: var(--borderWidth-thin) solid var(--tone-edge, var(--borderColor-default));
+    border-radius: var(--borderRadius-medium);
+    background: var(--tone-muted, var(--bgColor-muted));
+  }
+  /* On a tinted ground, quiet text is a little less quiet, so it can still be read. */
+  .banner, .banner-strip { --color-soft: color-mix(in srgb, var(--fgColor-default) 50%, var(--ink-soft)); --color-faint: var(--color-soft); }
+  .banner-strip { padding: 0.5rem 1rem; border-bottom: var(--borderWidth-thin) solid var(--tone-edge, var(--borderColor-default)); background: var(--tone-muted, var(--bgColor-muted)); font-size: var(--text-label); }
+
+  /* Text input. */
+  .input {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: var(--control-medium-size);
+    padding-inline: var(--control-medium-paddingInline-condensed);
+    border: var(--borderWidth-thin) solid var(--control-borderColor-rest);
+    border-radius: var(--borderRadius-medium);
+    background: var(--bgColor-default);
+    box-shadow: var(--shadow-inset);
+    color: var(--fgColor-default);
+  }
+  .input > svg { flex-shrink: 0; color: var(--ink-soft); }
+  .input input { min-width: 0; flex: 1; background: transparent; outline: none; }
+  .input input::placeholder { color: var(--control-fgColor-placeholder); }
+  .input:focus-within { border-color: var(--focus-outline-color); outline: var(--focus-outline); outline-offset: -1px; }
+
+  /* A key to press. */
+  .kbd {
+    display: inline-block;
+    min-width: 1.25rem;
+    padding: 0 0.25rem;
+    border: var(--borderWidth-thin) solid var(--borderColor-default);
+    border-radius: var(--borderRadius-small);
+    background: var(--bgColor-muted);
+    color: var(--ink-soft);
+    font-family: var(--fontStack-monospace);
+    font-size: 0.6875rem;
+    line-height: 1.125rem;
+    text-align: center;
+  }
+
+  /* Segmented control: one of a few, all in view. */
+  .segmented { display: inline-flex; padding: 1px; border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-medium); background: var(--controlTrack-bgColor-rest); }
+  .segmented > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 1.75rem;
+    padding-inline: 0.75rem;
+    border: var(--borderWidth-thin) solid transparent;
+    border-radius: calc(var(--borderRadius-medium) - 1px);
+    color: var(--fgColor-default);
+    font-size: var(--text-label);
+    white-space: nowrap;
+  }
+  .segmented > button:hover { background: var(--controlTrack-bgColor-hover); }
+  .segmented > button[aria-pressed='true'], .segmented > button[aria-checked='true'] { border-color: var(--controlKnob-borderColor-rest); background: var(--controlKnob-bgColor-rest); font-weight: 600; }
+  .segmented > button > svg { color: var(--ink-soft); }
+
+  /* Underline tabs. */
+  .tabs { display: flex; gap: 0.5rem; border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted); }
+  .tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 3rem;
+    padding-inline: 0.5rem;
+    color: var(--fgColor-default);
+    white-space: nowrap;
+  }
+  .tab > span:first-child { padding: 0.25rem 0.5rem; border-radius: var(--borderRadius-medium); }
+  .tab:hover > span:first-child { background: var(--control-transparent-bgColor-hover); }
+  .tab[aria-selected='true'] { font-weight: 600; }
+  .tab[aria-selected='true']::after { position: absolute; inset: auto 0 -1px; height: 2px; border-radius: var(--borderRadius-medium); background: var(--underlineNav-borderColor-active); content: ''; }
+
+  /* A row to choose in a list or a side bar. */
+  .item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2rem;
+    padding: 0.375rem 0.5rem;
+    border-radius: var(--borderRadius-medium);
+    color: var(--fgColor-default);
+  }
+  .item:hover, .item[data-highlighted] { background: var(--control-transparent-bgColor-hover); }
+  .item[aria-current='page'], .item[aria-current='true'], .item[aria-selected='true'] { background: var(--control-transparent-bgColor-selected); font-weight: 600; }
+  .item[aria-current='page']::before, .item[aria-current='true']::before, .item[aria-selected='true']::before {
+    position: absolute;
+    inset: 0.25rem auto 0.25rem -0.5rem;
+    width: 0.25rem;
+    border-radius: var(--borderRadius-medium);
+    background: var(--bgColor-accent-emphasis);
+    content: '';
+  }
+  .item > svg { flex-shrink: 0; color: var(--ink-soft); }
+
+  /* Progress. */
+  .progress { height: 0.5rem; overflow: hidden; border-radius: var(--borderRadius-full); background: var(--progressBar-track-bgColor); }
+  .progress > div { height: 100%; background: var(--tone-strong, var(--progressBar-bgColor-accent)); }
+
+  /* Switch, drawn on a checkbox. */
+  .switch {
+    position: relative;
+    flex-shrink: 0;
+    width: 2rem;
+    height: 1.25rem;
+    appearance: none;
+    border: var(--borderWidth-thin) solid var(--controlTrack-borderColor-rest);
+    border-radius: var(--borderRadius-medium);
+    background: var(--controlTrack-bgColor-rest);
+    transition: background-color 120ms;
+  }
+  .switch::after {
+    position: absolute;
+    inset: -1px auto -1px -1px;
+    width: 1.125rem;
+    border: var(--borderWidth-thin) solid var(--controlKnob-borderColor-rest);
+    border-radius: var(--borderRadius-medium);
+    background: var(--controlKnob-bgColor-rest);
+    content: '';
+    transition: translate 120ms;
+  }
+  .switch:checked { border-color: var(--control-checked-borderColor-rest); background: var(--control-checked-bgColor-rest); }
+  .switch:checked::after { border-color: var(--controlKnob-borderColor-checked); background: var(--controlKnob-bgColor-checked); translate: 0.875rem; }
+
+  /* What floats above the page: dialogs and menus. */
+  .backdrop { position: fixed; inset: 0; background: var(--overlay-backdrop-bgColor); transition: opacity 120ms; }
+  .overlay { border: var(--borderWidth-thin) solid var(--overlay-borderColor); border-radius: var(--borderRadius-large); background: var(--overlay-bgColor); box-shadow: var(--shadow-floating-large); }
+  .menu { border: var(--borderWidth-thin) solid var(--overlay-borderColor); border-radius: var(--borderRadius-large); background: var(--overlay-bgColor); box-shadow: var(--shadow-floating-small); }
+  .backdrop[data-starting-style], .backdrop[data-ending-style], .overlay[data-starting-style], .overlay[data-ending-style] { opacity: 0; }
+  .overlay { transition: opacity 120ms, scale 120ms; }
+  .overlay[data-starting-style], .overlay[data-ending-style] { scale: 0.98; }
+
+  /* A place held for what is still loading. */
+  .skeleton { border-radius: var(--borderRadius-small); background: var(--skeletonLoader-bgColor); animation: skeleton 1.6s ease-in-out infinite; }
+  @keyframes skeleton {
+    50% { opacity: 0.45; }
+  }
+
+  /* The rail of a record: a line down the side, with a badge at each thing that happened. */
+  .rail { position: relative; }
+  .rail::before { position: absolute; inset: 0 auto 0 0.9375rem; width: 2px; background: var(--borderColor-muted); content: ''; }
+  .rail-badge {
+    position: relative;
+    display: grid;
+    flex-shrink: 0;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border: 2px solid var(--bgColor-default);
+    border-radius: var(--borderRadius-full);
+    background: var(--tone-strong, var(--timelineBadge-bgColor));
+    color: var(--ink-soft);
+  }
+  .rail-badge[data-tone]:not([data-tone='none']) { color: var(--fgColor-onEmphasis); }
+  .rail-dot { position: relative; display: grid; flex-shrink: 0; width: 2rem; height: 1.25rem; place-items: center; }
+  .rail-dot::after { width: 0.5rem; height: 0.5rem; border: 2px solid var(--bgColor-default); border-radius: var(--borderRadius-full); background: var(--tone, var(--borderColor-emphasis)); box-sizing: content-box; content: ''; }
+
+  /* A part of the page a person was just led to. The mark fades by itself. */
+  [data-shown] { animation: shown 1.6s ease-out; border-radius: var(--borderRadius-medium); }
+  @keyframes shown {
+    0%, 40% { background: var(--bgColor-attention-muted); box-shadow: 0 0 0 4px var(--bgColor-attention-muted); }
+    100% { background: transparent; box-shadow: 0 0 0 4px transparent; }
+  }
+
+  /* Words written by somebody, with code in them. */
+  .code { padding: 0.125rem 0.375rem; border-radius: var(--borderRadius-medium); background: var(--bgColor-neutral-muted); font-family: var(--fontStack-monospace); font-size: 0.857em; }
+  .pre { overflow: auto; padding: 0.75rem 1rem; border-radius: var(--borderRadius-medium); background: var(--bgColor-muted); font-family: var(--fontStack-monospace); font-size: var(--text-label); line-height: 1.5; }
+  .link { color: var(--ink-link); }
+  .link:hover { text-decoration: underline; }
+}
