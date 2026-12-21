@@ -63,6 +63,18 @@ test('everything that rests on less is listed for the person, each once', () => 
     'The reviewer suggests: a.js:9: Name the constant.',
   ]);
   assert.deepEqual(found.points.map((point) => point.evidence), ['unconfirmed', 'word', 'read']);
+  // Each thing to check says what it is about, so a page can lead from the sentence to the evidence.
+  assert.deepEqual(found.about, [
+    { part: 'checks', command: 'npm test' },
+    { part: 'checks', command: 'npm run lint' },
+    { part: 'checks' },
+    { part: 'tests' },
+    { part: 'point', id: 'P1' },
+    { part: 'point', id: 'P2' },
+    { part: 'flag', id: 'F1' },
+    { part: 'flag', id: 'F2' },
+    { part: 'review' },
+  ]);
   const lines = caseLines(found);
   assert.match(lines[0]!, /^Checked: `npm test` passed\. /);
   assert.match(lines[1]!, /^Check 9 things yourself:\n- `npm test` failed once/);
@@ -71,6 +83,7 @@ test('everything that rests on less is listed for the person, each once', () => 
 test('what could not be had is said, and what was switched off is not reported as missing', () => {
   const bare: Evidence = { checks: [], tests: { files: [], source: true } };
   assert.deepEqual(caseOf(bare).toCheck, ['No check command is configured, so nothing was run.', 'No test was added or changed.', 'The request was not split into points, so the work was not checked point by point.']);
+  assert.deepEqual(caseOf(bare).about, [{ part: 'checks' }, { part: 'tests' }, { part: 'asked' }]);
   assert.deepEqual(caseOf({ ...bare, wanted: { review: false, points: false } }).toCheck, ['No check command is configured, so nothing was run.', 'No test was added or changed.', 'No second session reviewed the change: reviews are switched off.']);
   assert.deepEqual(caseOf({ ...bare, unreviewed: 'the session ended with error_max_turns', wanted: { review: true, points: false } }).toCheck.at(-1), 'The change was not reviewed: the session ended with error_max_turns.');
   // A fault in stoXastic itself is the one thing to say.

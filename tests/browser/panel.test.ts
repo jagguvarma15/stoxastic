@@ -10,10 +10,11 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { caseOf } from '../../src/case.ts';
 import { applyReport } from '../../src/core/engine.ts';
 import { openPanel, type Panel } from '../../src/panel/server.ts';
+import { saveChange } from '../../src/change.ts';
 import { statePath } from '../../src/runtime.ts';
 import { loadState, saveState } from '../../src/store.ts';
 import { Trace } from '../../src/trace.ts';
-import { CHECK, everyCase } from '../cases.ts';
+import { CHECK, DIFF, everyCase } from '../cases.ts';
 import { limits } from '../stages.ts';
 
 let browser: Browser;
@@ -80,8 +81,9 @@ test('the queue puts decisions first, then questions, then what is coming, and k
 
     // What is settled is out of the way until asked for.
     assert.equal(await main.getByText('task 8').count(), 0);
-    await main.getByRole('button', { name: 'Show 1 earlier ticket' }).click();
+    await main.getByRole('tab', { name: 'Earlier' }).click();
     await main.getByRole('link', { name: 'task 8' }).waitFor();
+    assert.equal(await main.getByRole('link', { name: 'task 5' }).count(), 0, 'and what waits is not among it');
     assert.deepEqual(wrong, []);
   }));
 
@@ -118,7 +120,7 @@ test('a case with things to check lists them, shows each flag on its line, and l
     await page.goto(`${origin}/t/T9`);
     await page.getByRole('heading', { name: `Ready, with ${LEFT} things to check yourself.` }).waitFor();
     const left = page.getByRole('region', { name: 'Check these yourself' }).getByRole('listitem');
-    assert.deepEqual(await left.allTextContents(), caseOf(CHECK).toCheck.map((item, index) => `${index + 1}${item.replaceAll('`', '')}`));
+    assert.deepEqual((await left.allTextContents()).map((text) => text.replace(/See the \w+$/, '')), caseOf(CHECK).toCheck.map((item, index) => `${index + 1}${item.replaceAll('`', '')}`));
     await page.getByRole('list', { name: 'Points' }).getByText('The new test passes without the change too.').waitFor();
     await page.getByText('fails, and failed before the change too').waitFor();
 
@@ -197,15 +199,32 @@ test('a stop is asked about first, and sent once', () =>
 
 test('everything can be reached from the keyboard', () =>
   withPanel(async ({ page }) => {
-    // The keyboard walks the queue in its own order: decisions first.
+    // In the queue, j and k move through its rows in their order, decisions first, and Enter opens the row they are on.
+    const on = () => page.evaluate(() => document.activeElement?.textContent);
     await page.keyboard.press('j');
+    assert.equal(await on(), 'task 5');
+    await page.keyboard.press('j');
+    assert.equal(await on(), 'task 9');
+    await page.keyboard.press('k');
+    assert.equal(await on(), 'task 5');
+    await page.keyboard.press('Enter');
     await page.getByRole('heading', { level: 1, name: 'task 5' }).waitFor();
+    // On a case, they go to the next case and the one before, and u goes back to the queue.
     await page.keyboard.press('j');
     await page.getByRole('heading', { level: 1, name: 'task 9' }).waitFor();
     await page.keyboard.press('j');
     await page.getByRole('heading', { level: 1, name: 'task 1' }).waitFor();
     await page.keyboard.press('k');
     await page.getByRole('heading', { level: 1, name: 'task 9' }).waitFor();
+    await page.keyboard.press('u');
+    await page.getByRole('heading', { level: 1, name: 'Queue' }).waitFor();
+    // The keys are listed for whoever asks, and mean nothing while the list is open.
+    await page.keyboard.press('?');
+    await page.getByRole('dialog', { name: 'Keys' }).getByText('Next thing to check').waitFor();
+    await page.keyboard.press('j');
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    await page.getByRole('heading', { level: 1, name: 'Queue' }).waitFor();
     await page.keyboard.press('ControlOrMeta+k');
     await page.getByRole('combobox', { name: 'Search tickets' }).fill('task 7');
     await page.getByRole('option', { name: /task 7/ }).waitFor();
@@ -285,10 +304,13 @@ test('a person who is elsewhere is told once when a decision or a question begin
       saveState(statePath(stateDir), state);
     };
 
+    await page.getByRole('button', { name: 'Settings' }).click();
     const notify = page.getByRole('switch', { name: 'Notify me when a decision waits' });
-    assert.equal(await notify.getAttribute('aria-checked'), 'false', 'off until asked for');
+    assert.equal(await notify.isChecked(), false, 'off until asked for');
     await notify.click();
-    await page.waitForFunction(() => document.querySelector('[role=switch]')?.getAttribute('aria-checked') === 'true');
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[role=switch]')?.checked === true);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
     await leave(true);
     asks('T7', 'Which limit?');
     await page.waitForFunction(() => document.title === '(7) stoXastic', undefined, { timeout: 5000 });
@@ -308,9 +330,11 @@ test('a person who is elsewhere is told once when a decision or a question begin
     assert.equal((await told()).length, 2, 'nobody is told of what they are looking at');
   }));
 
-for (const colorScheme of ['light', 'dark'] as const) {
-  test(`every screen can be read by everyone, in ${colorScheme}`, () =>
-    withPanel(async ({ page, origin, wrong }) => {
+for (const [colorScheme, theme] of [['light', 'system'], ['dark', 'system'], ['light', 'dimmed']] as const) {
+  test(`every screen can be read by everyone, in ${theme === 'system' ? colorScheme : theme}`, () =>
+    withPanel(async ({ page, panel, origin, wrong }) => {
+      // A theme a person chose holds whatever their system says.
+      if (theme !== 'system') await fetch(`${origin}/api/settings/theme/${theme}`, { method: 'POST', headers: { authorization: `Bearer ${new URL(panel.url).hash.slice(1)}` } });
       const check = async (what: string) => {
         const { violations } = await new AxeBuilder({ page }).analyze();
         assert.deepEqual(violations.map((each) => `${what}: ${each.id} at ${each.nodes[0]?.target}: ${each.nodes[0]?.failureSummary}`), []);
@@ -318,7 +342,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
       for (const [path, shown] of [['/', 'Which one?'], ['/t/T5', '// Adds up.'], ['/t/T9', '// Adds up.'], ['/t/T3', '// Adds up.'], ['/t/T6', '// Adds up.'], ['/t/T2', 'Which one?'], ['/t/T8', 'Stopped before there was a result.']] as const) {
         await page.goto(`${origin}${path}`);
         await page.getByRole('main').getByText(shown).first().waitFor();
-        if (path === '/') await page.getByRole('button', { name: 'Show 1 earlier ticket' }).click();
+        assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+        if (path === '/') {
+          await check('the queue');
+          await page.getByRole('tab', { name: 'Earlier' }).click();
+          await page.getByRole('main').getByRole('link', { name: 'task 8' }).waitFor();
+        }
         if (path === '/t/T5') await page.getByRole('list', { name: 'Points' }).getByRole('button', { name: /^P1/ }).click();
         if (path === '/t/T6') {
           await page.getByRole('button', { name: /^Record/ }).click();
@@ -333,6 +362,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.keyboard.press('ControlOrMeta+k');
       await page.getByRole('option').first().waitFor();
       await check('the palette');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await page.getByRole('radiogroup', { name: 'Theme' }).waitFor();
+      await page.waitForTimeout(250);
+      await check('the settings');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('?');
+      await page.getByRole('dialog', { name: 'Keys' }).waitFor();
+      await page.waitForTimeout(250);
+      await check('the keys');
       assert.deepEqual(wrong, []);
     }, { colorScheme, reducedMotion: 'reduce' }));
 }
@@ -346,3 +385,251 @@ test('nothing is wider than a phone', () =>
       assert.ok((await page.evaluate(() => document.querySelector('#main')!.scrollWidth - innerWidth)) <= 0, path);
     }
   }, { viewport: { width: 375, height: 812 } }));
+
+const WIDE = { viewport: { width: 1600, height: 900 } };
+
+test('the verdict and its buttons stay at hand down the page, and an outline says where you are', () =>
+  withPanel(async ({ page, origin, wrong }) => {
+    await page.goto(`${origin}/t/T9`);
+    await page.getByText('// Adds up.').waitFor();
+    const short = page.getByRole('group', { name: 'T9, in short' });
+    assert.equal(await short.count(), 0, 'while the verdict is in view, nothing repeats it');
+    const outline = page.getByRole('navigation', { name: 'On this page' });
+    assert.deepEqual(await outline.getByRole('link').allTextContents(), ['What was asked2', `Check yourself${LEFT}`, 'Evidence', 'The change', 'Record1']);
+    assert.equal(await outline.getByRole('link', { name: 'What was asked' }).getAttribute('aria-current'), 'true');
+
+    await outline.getByRole('link', { name: 'The change' }).click();
+    await short.getByText(`Check ${LEFT} things`).waitFor();
+    await short.getByText('task 9').waitFor();
+    await page.waitForFunction(() => document.querySelector('nav[aria-label="On this page"] a[href="#change"]')?.getAttribute('aria-current') === 'true');
+    assert.equal(await outline.locator('[aria-current]').count(), 1, 'one part is the one being read');
+    // The buttons in the bar are the same buttons: what one does shows in the other.
+    await short.getByRole('button', { name: 'I have decided' }).click();
+    await short.getByRole('button', { name: 'Put back in the queue' }).waitFor();
+    await page.evaluate(() => document.getElementById('main')!.scrollTo(0, 0));
+    await short.waitFor({ state: 'detached' });
+    await page.getByRole('region', { name: /^Ready, with/ }).getByRole('button', { name: 'Put back in the queue' }).waitFor();
+    assert.deepEqual(wrong, []);
+  }, WIDE));
+
+test('where there is no room for the outline, a menu jumps to each part', () =>
+  withPanel(async ({ page, origin }) => {
+    await page.goto(`${origin}/t/T9`);
+    await page.getByText('// Adds up.').waitFor();
+    assert.equal(await page.getByRole('navigation', { name: 'On this page' }).count(), 0);
+    await page.getByText('Jump to').click();
+    await page.getByRole('group', { name: 'Jump to' }).getByRole('link', { name: 'Record' }).click();
+    await page.waitForFunction(() => document.getElementById('record')!.getBoundingClientRect().top < innerHeight);
+    assert.equal(await page.getByRole('group', { name: 'Jump to' }).isVisible(), false, 'the menu shuts on a choice');
+  }, { viewport: { width: 900, height: 700 } }));
+
+test('n and p walk what is left to check, and each leads to what it is about', () =>
+  withPanel(async ({ page, origin }) => {
+    await page.goto(`${origin}/t/T9`);
+    await page.getByText('// Adds up.').waitFor();
+    const left = page.getByRole('region', { name: 'Check these yourself' }).getByRole('listitem');
+    const led = () => page.evaluate(() => document.querySelector('[data-shown]')?.id);
+    const now = () => left.evaluateAll((items) => items.findIndex((item) => item.getAttribute('aria-current') === 'true'));
+    assert.equal(await now(), -1);
+    await page.keyboard.press('n');
+    assert.deepEqual([await now(), await led()], [0, 'check-1'], 'the lint check that failed before the change');
+    await page.keyboard.press('n');
+    assert.deepEqual([await now(), await led()], [1, 'evidence-tests']);
+    await page.keyboard.press('n');
+    assert.deepEqual([await now(), await led()], [2, 'point-P2']);
+    await page.keyboard.press('p');
+    assert.deepEqual([await now(), await led()], [1, 'evidence-tests']);
+    await left.nth(3).getByRole('button', { name: 'See the flag' }).click();
+    assert.deepEqual([await now(), await led()], [3, 'flag-F1']);
+    await left.nth(5).getByRole('button', { name: 'See the review' }).click();
+    assert.deepEqual([await now(), await led()], [5, 'evidence-review']);
+    // A key typed into a field is a letter, not a command.
+    await page.getByRole('searchbox', { name: 'Filter files by path' }).fill('n');
+    assert.equal(await now(), 5);
+  }));
+
+test('a change is read file by file: listed, colored, folded, and marked as looked at for good', () =>
+  withPanel(async ({ page, origin, stateDir, wrong }) => {
+    await page.goto(`${origin}/t/T9`);
+    const files = page.getByRole('navigation', { name: 'Files changed' });
+    await files.getByRole('button').first().waitFor();
+    assert.deepEqual(await files.getByRole('button').evaluateAll((all) => all.map((each) => each.getAttribute('title'))), ['test/total.test.js', 'total.js', 'package.json'], 'tests first, then code, then what the checks rest on');
+    const file = (path: string) => page.getByRole('region', { name: path, exact: true });
+    const head = (path: string) => file(path).getByRole('button', { name: new RegExp(`^${path.replace('.', '\\.')}`) });
+
+    // Code is colored once what colors it has arrived, and the words that changed in a line are marked.
+    await file('total.js').locator('.token.keyword').first().waitFor();
+    assert.deepEqual(await file('total.js').locator('.diff-code-delete .diff-code-edit').allTextContents(), ['*']);
+    assert.notEqual(await file('total.js').locator('.token.keyword').first().evaluate((token) => getComputedStyle(token).color), await file('total.js').locator('.token.comment').first().evaluate((token) => getComputedStyle(token).color));
+
+    // The list filters the page, and leads to a file.
+    await files.getByRole('searchbox').fill('PACKAGE');
+    await files.getByText('1 of 3 files').waitFor();
+    assert.equal(await page.locator('[data-file]').count(), 1);
+    await files.getByRole('searchbox').fill('nowhere');
+    await page.getByText('No file has that in its path.').waitFor();
+    await files.getByRole('searchbox').fill('');
+    await files.getByRole('button', { name: /package\.json/ }).click();
+    await page.waitForFunction(() => document.activeElement?.closest('[data-file]')?.getAttribute('data-file') === 'package.json');
+
+    // ] and [ go from file to file, v marks the one in view, and a file that is looked at folds away.
+    await page.evaluate(() => document.getElementById('main')!.scrollTo(0, 0));
+    await page.keyboard.press(']');
+    await page.waitForFunction(() => document.activeElement?.closest('[data-file]')?.getAttribute('data-file') === 'test/total.test.js');
+    await page.keyboard.press(']');
+    await page.waitForFunction(() => document.activeElement?.closest('[data-file]')?.getAttribute('data-file') === 'total.js');
+    await page.keyboard.press('[');
+    await page.waitForFunction(() => document.activeElement?.closest('[data-file]')?.getAttribute('data-file') === 'test/total.test.js');
+    await page.getByText('0 of 3 files viewed').waitFor();
+    await page.keyboard.press('v');
+    await page.getByText('1 of 3 files viewed').waitFor();
+    assert.equal(await head('test/total.test.js').getAttribute('aria-expanded'), 'false');
+    assert.equal(await file('test/total.test.js').locator('table.diff').count(), 0);
+    await files.getByRole('button', { name: /total\.test\.js.*viewed/ }).waitFor();
+    const kept = () => JSON.parse(readFileSync(join(stateDir, 'panel.json'), 'utf8')).viewed?.T9 ?? [];
+    await page.waitForTimeout(200);
+    assert.equal(kept().length, 1);
+
+    // The mark is the panel's own note, so a reload finds it.
+    await page.reload();
+    await page.getByText('1 of 3 files viewed').waitFor();
+    assert.equal(await file('test/total.test.js').getByRole('checkbox', { name: 'Viewed' }).isChecked(), true);
+    assert.equal(await head('test/total.test.js').getAttribute('aria-expanded'), 'false');
+    // It can still be opened, and unmarked.
+    await head('test/total.test.js').click();
+    await file('test/total.test.js').locator('table.diff').waitFor();
+    await file('test/total.test.js').getByRole('checkbox', { name: 'Viewed' }).uncheck();
+    await page.getByText('0 of 3 files viewed').waitFor();
+
+    // f goes to each thing found or flagged in turn, opening its file if it is shut.
+    await head('test/total.test.js').click();
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.querySelector('[data-shown]')?.id === 'flagged-F1');
+    assert.equal(await head('test/total.test.js').getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.querySelector('[data-shown]')?.id === 'found-0');
+
+    // A file that changes again has to be looked at again, and a long one waits to be asked for.
+    await file('total.js').getByRole('checkbox', { name: 'Viewed' }).check();
+    await page.getByText('1 of 3 files viewed').waitFor();
+    const long = Array.from({ length: 450 }, (_, line) => `+export const n${line} = ${line};`).join('\n');
+    saveChange(stateDir, 'T9', `${DIFF}diff --git a/long.js b/long.js\nnew file mode 100644\n--- /dev/null\n+++ b/long.js\n@@ -0,0 +1,450 @@\n${long}\n`.replace('a - b; // <b>bold</b>', 'b - a;'));
+    await page.getByText('0 of 4 files viewed').waitFor({ timeout: 8000 });
+    await file('long.js').getByText('This file has 450 changed lines').waitFor();
+    assert.equal(await file('long.js').locator('table.diff').count(), 0);
+    await file('long.js').getByRole('button', { name: 'Load diff' }).click();
+    await file('long.js').getByText('export const n449 = 449;').waitFor();
+    assert.deepEqual(wrong, []);
+  }, WIDE));
+
+test('the queue is filtered, grouped and sorted, stays so over a reload, and is cleared from the keyboard', () =>
+  withPanel(async ({ page, origin, stateDir, wrong }) => {
+    const main = page.getByRole('main');
+    const rows = () => main.locator('[data-ticket]').evaluateAll((all) => all.map((each) => each.getAttribute('data-ticket')));
+    assert.deepEqual(await rows(), ['T5', 'T9', 'T1', 'T2', 'T3', 'T4', 'T6', 'T7']);
+
+    await page.keyboard.press('/');
+    await page.keyboard.type('TASK 9');
+    await page.waitForURL(`${origin}/?q=TASK+9`);
+    assert.deepEqual(await rows(), ['T9']);
+    assert.deepEqual(await main.getByRole('heading', { level: 2 }).allTextContents(), ['2 decisions wait for you'], 'a group with nothing in it is not shown');
+    await page.reload();
+    await main.locator('[data-ticket]').first().waitFor();
+    assert.deepEqual([await rows(), await page.getByRole('searchbox', { name: 'Filter the queue' }).inputValue()], [['T9'], 'TASK 9']);
+    await page.getByRole('searchbox', { name: 'Filter the queue' }).fill('nothing like it');
+    await main.getByText('No ticket has those words').waitFor();
+    await main.getByRole('button', { name: 'Clear the filter' }).last().click();
+    await main.locator('[data-ticket="T5"]').waitFor();
+
+    await main.getByRole('combobox', { name: 'Sort' }).selectOption('Most to check first');
+    await page.waitForURL(`${origin}/?sort=most`);
+    assert.deepEqual((await rows()).slice(0, 2), ['T9', 'T5'], 'within its group');
+    await main.getByRole('radio', { name: 'By repository' }).click();
+    await page.waitForURL((url) => url.searchParams.get('group') === 'repository' && url.searchParams.get('sort') === 'most');
+    assert.deepEqual(await main.getByRole('heading', { level: 2 }).allTextContents(), ['This machine']);
+    assert.equal((await rows())[0], 'T9');
+    await page.reload();
+    await main.getByRole('heading', { level: 2, name: 'This machine' }).waitFor();
+    assert.equal(await main.getByRole('radio', { name: 'By repository' }).getAttribute('aria-checked'), 'true');
+    // An address somebody wrote by hand is read as far as it makes sense.
+    await page.goto(`${origin}/?group=nonsense&sort=%3Cscript%3E&tab=earlier`);
+    await main.getByRole('link', { name: 'task 8' }).waitFor();
+    assert.equal(await main.getByRole('tab', { name: 'Earlier' }).getAttribute('aria-selected'), 'true');
+
+    // e says the decision on finished work with no pull request is taken, and it can be taken back.
+    await page.goto(origin);
+    await main.locator('[data-ticket="T9"]').waitFor();
+    await page.keyboard.press('j');
+    await page.keyboard.press('e');
+    assert.equal(existsSync(join(stateDir, 'panel.json')), false, 'a pull request says for itself when it is decided');
+    await page.keyboard.press('j');
+    await page.keyboard.press('e');
+    await main.getByText('T9 is out of the queue.').waitFor();
+    await main.getByRole('heading', { name: '1 decision waits for you' }).waitFor();
+    await main.getByRole('button', { name: 'Put it back' }).click();
+    await main.getByRole('heading', { name: '2 decisions wait for you' }).waitFor();
+    assert.deepEqual(wrong, []);
+  }));
+
+test('the theme, the density and how a change is laid out are chosen once and kept', () =>
+  withPanel(async ({ page, origin, stateDir, wrong }) => {
+    const look = () => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, density: document.documentElement.dataset.density, ground: getComputedStyle(document.body).backgroundColor }));
+    const light = await look();
+    assert.deepEqual([light.theme, light.density, light.ground], ['system', 'comfortable', 'rgb(255, 255, 255)']);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    const grounds = new Set([light.ground]);
+    for (const theme of ['Dark', 'Dimmed']) {
+      await settings.getByRole('radio', { name: theme, exact: true }).click();
+      await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme.toLowerCase());
+      grounds.add((await look()).ground);
+    }
+    assert.equal(grounds.size, 3, 'each theme is its own');
+    const padding = () => page.locator('[data-ticket]').first().evaluate((row) => getComputedStyle(row).paddingTop);
+    const roomy = await padding();
+    await settings.getByRole('radio', { name: 'Compact' }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.density === 'compact');
+    assert.ok(parseFloat(await padding()) < parseFloat(roomy));
+    await settings.getByRole('radio', { name: 'Side by side' }).click();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    assert.deepEqual(JSON.parse(readFileSync(join(stateDir, 'panel.json'), 'utf8')).settings, { theme: 'dimmed', density: 'compact', diff: 'split' });
+
+    // The page is served already saying it, so it is never drawn light and then dark.
+    assert.match(await (await fetch(origin)).text(), /<html data-theme="dimmed" data-density="compact" /);
+    await page.goto(`${origin}/t/T9`);
+    await page.locator('table.diff.diff-split').first().waitFor();
+    assert.equal((await look()).theme, 'dimmed');
+    await page.getByRole('radio', { name: 'Unified' }).click();
+    await page.locator('table.diff.diff-unified').first().waitFor();
+    assert.deepEqual(wrong, []);
+  }, WIDE));
+
+test('an empty panel says what to do next, and a slow one shows the shape of what is coming', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'stoxastic-browser-'));
+  const panel = await openPanel({ stateDir, limits });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    let hold = true;
+    await page.route('**/api/overview', async (route) => {
+      while (hold) await new Promise((resolve) => setTimeout(resolve, 50));
+      await route.continue();
+    });
+    await page.goto(panel.url);
+    await page.locator('#main [aria-busy]').waitFor();
+    assert.equal(await page.getByText('No work yet').count(), 0, 'nothing is said about the work before it is known');
+    hold = false;
+    // Nothing runs: the first thing to do is to start it.
+    await page.getByText('stoXastic is not running', { exact: true }).waitFor();
+    await page.getByRole('main').getByText('make up').waitFor();
+    writeFileSync(join(stateDir, 'runtime.pid'), String(process.pid));
+    // It runs, and nothing was asked yet: the next thing is to ask.
+    await page.getByText('No work yet').waitFor();
+    await page.getByRole('main').getByText('stoxastic ask "fix the flaky login test"').waitFor();
+    assert.equal(await page.locator('#main [aria-busy]').count(), 0);
+  } finally {
+    await context.close();
+    await panel.close();
+  }
+});

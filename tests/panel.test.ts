@@ -12,6 +12,7 @@ import { openPanel } from '../src/panel/server.ts';
 import { replyTo } from '../src/panel/view.ts';
 import { statePath } from '../src/runtime.ts';
 import { overview } from '../src/status.ts';
+import { saveChange } from '../src/change.ts';
 import { saveState } from '../src/store.ts';
 import { Trace } from '../src/trace.ts';
 import { CHECK, DIFF, everyCase } from './cases.ts';
@@ -21,7 +22,7 @@ import { everyStage, limits } from './stages.ts';
 function builtApp(): string {
   const app = mkdtempSync(join(tmpdir(), 'stoxastic-app-'));
   mkdirSync(join(app, 'assets'));
-  writeFileSync(join(app, 'index.html'), '<title>stoXastic</title><script type="module" src="/assets/app.js"></script>');
+  writeFileSync(join(app, 'index.html'), '<!doctype html><html lang="en"><title>stoXastic</title><script type="module" src="/assets/app.js"></script>');
   writeFileSync(join(app, 'assets/app.js'), 'export {};');
   writeFileSync(join(app, 'notes.txt'), 'not part of the app');
   return app;
@@ -69,7 +70,7 @@ test('without its key the panel gives out the empty app and nothing else', async
     assert.match((await ask('/assets/app.js', {}, '')).headers.get('content-type') ?? '', /javascript/);
 
     for (const key of ['', 'wrong']) {
-      for (const [path, method] of [['/api/overview', 'GET'], ['/api/tickets/T1', 'GET'], ['/api/tickets/T1/change', 'GET'], ['/api/tickets/T1/stop', 'POST'], ['/api/tickets/T9/decided', 'POST']] as const) {
+      for (const [path, method] of [['/api/overview', 'GET'], ['/api/tickets/T1', 'GET'], ['/api/tickets/T1/change', 'GET'], ['/api/tickets/T1/stop', 'POST'], ['/api/tickets/T9/decided', 'POST'], ['/api/tickets/T9/viewed/0123456789abcdef', 'POST'], ['/api/settings/theme/dark', 'POST']] as const) {
         const refused = await ask(path, { method }, key);
         assert.equal(refused.status, 401, `${method} ${path}`);
         assert.doesNotMatch(await refused.text(), /task 1/);
@@ -98,6 +99,8 @@ test('the queue says what waits for a decision, what waits for an answer, and wh
     assert.deepEqual(all.answer.map((row: Record<string, unknown>) => `${row.id} ${row.label}: ${row.text}`), ['T1 Paused: out of tokens. Reply on its thread to let it continue.', 'T2 Question: Which one?', 'T3 Blocked: blocked it is', 'T4 Failed: failed it is']);
     assert.deepEqual([ids(all.coming), ids(all.earlier), all.earlierCount, all.today.limit], [['T6', 'T7'], ['T8'], 1, 5000]);
     assert.equal(all.coming[0].now, undefined, 'nothing runs, so nothing is happening now');
+    // Each row says when it was asked, and which repository it is from where it is from one.
+    assert.deepEqual([all.decide[0].repo, all.decide[0].createdAt], [undefined, '2026-01-01T12:00:05.000Z']);
   } finally {
     await panel.close();
   }
@@ -218,7 +221,7 @@ test('the page is told what is new as it happens, and only that', async () => {
 test('a change is read in three parts, with what was found and flagged in it', async () => {
   const { stateDir, panel, ask } = await open();
   try {
-    assert.deepEqual(await (await ask('/api/tickets/T7/change')).json(), { diff: '', parts: {}, findings: [], flags: [] });
+    assert.deepEqual(await (await ask('/api/tickets/T7/change')).json(), { diff: '', parts: {}, hashes: {}, viewed: [], findings: [], flags: [] });
     const change = await (await ask('/api/tickets/T9/change')).json();
     assert.equal(change.diff, DIFF);
     assert.deepEqual(change.parts, { 'total.js': 'source', 'test/total.test.js': 'tests', 'package.json': 'checks' });
@@ -256,6 +259,86 @@ test('finished work with no pull request waits for a decision until a person say
     assert.deepEqual(await decide(), ['T5', 'T9']);
     writeFileSync(join(stateDir, 'panel.json'), 'not json');
     assert.deepEqual(await decide(), ['T5', 'T9'], 'a note that cannot be read is no note');
+  } finally {
+    await panel.close();
+  }
+});
+
+test('a file a person has looked at stays marked until its change changes', async () => {
+  const { stateDir, panel, ask } = await open();
+  const change = async (from = ask) => (await from('/api/tickets/T9/change')).json();
+  const post = async (path: string) => (await ask(path, { method: 'POST' })).status;
+  try {
+    const { hashes, viewed } = await change();
+    assert.deepEqual([Object.keys(hashes).sort(), viewed], [['package.json', 'test/total.test.js', 'total.js'], []]);
+    for (const hash of Object.values(hashes)) assert.match(hash as string, /^[0-9a-f]{16}$/);
+    assert.equal(new Set(Object.values(hashes)).size, 3, 'each file has a name of its own');
+
+    assert.equal((await ask(`/api/tickets/T9/viewed/${hashes['total.js']}`)).status, 405, 'looking at the address marks nothing');
+    assert.equal(await post('/api/tickets/T9/viewed/0123456789abcdef'), 409, 'only a file of the change as it is now can be marked');
+    assert.equal(await post('/api/tickets/T9/viewed'), 404);
+    assert.equal(await post('/api/tickets/T9/viewed/..%2f..%2fstate'), 404);
+    assert.equal(await post(`/api/tickets/T9/decided/${hashes['total.js']}`), 404);
+
+    assert.equal(await post(`/api/tickets/T9/viewed/${hashes['total.js']}`), 200);
+    assert.equal(await post(`/api/tickets/T9/viewed/${hashes['package.json']}`), 200);
+    assert.equal(await post(`/api/tickets/T9/viewed/${hashes['package.json']}`), 200, 'marking twice is marking once');
+    assert.deepEqual((await change()).viewed, ['total.js', 'package.json']);
+    assert.deepEqual(JSON.parse(readFileSync(join(stateDir, 'panel.json'), 'utf8')), { decided: [], viewed: { T9: [hashes['total.js'], hashes['package.json']] } });
+    assert.deepEqual((await (await ask('/api/tickets/T5/change')).json()).viewed, [], 'a mark belongs to one ticket, though another holds the same change');
+
+    // The panel is started again, on another address. The marks are its own notes, so they are still there.
+    const again = await openPanel({ stateDir, limits, app: builtApp() });
+    try {
+      const { origin, hash } = new URL(again.url);
+      assert.deepEqual((await change((path) => fetch(`${origin}${path}`, { headers: { authorization: `Bearer ${hash.slice(1)}` } }))).viewed, ['total.js', 'package.json']);
+    } finally {
+      await again.close();
+    }
+
+    // The worker changes total.js once more. It has to be looked at again, and the file it left alone does not.
+    saveChange(stateDir, 'T9', DIFF.replace('a - b; // <b>bold</b>', 'b - a;'));
+    const after = await change();
+    assert.notEqual(after.hashes['total.js'], hashes['total.js']);
+    assert.deepEqual(after.viewed, ['package.json']);
+    assert.equal(await post(`/api/tickets/T9/viewed/${hashes['total.js']}`), 409, 'a mark for the file as it was is refused');
+
+    assert.equal(await post(`/api/tickets/T9/unviewed/${hashes['package.json']}`), 200);
+    assert.deepEqual((await change()).viewed, []);
+  } finally {
+    await panel.close();
+  }
+});
+
+test('how a person likes the page is kept by the panel, and only what is on its own list', async () => {
+  const { stateDir, panel, ask } = await open();
+  const settings = async () => (await (await ask('/api/overview')).json()).settings;
+  const page = async (path = '/') => (await ask(path, {}, '')).text();
+  const post = async (path: string) => (await ask(path, { method: 'POST' })).status;
+  try {
+    assert.deepEqual(await settings(), { theme: 'system', density: 'comfortable', diff: 'unified' });
+    // The page says it before any script runs, so it is never drawn one way and then another.
+    assert.ok((await page()).startsWith('<!doctype html><html data-theme="system" data-density="comfortable" lang="en">'));
+
+    assert.equal((await ask('/api/settings/theme/dimmed')).status, 405, 'looking at the address changes nothing');
+    assert.deepEqual(await (await ask('/api/settings/theme/dimmed', { method: 'POST' })).json(), { theme: 'dimmed' });
+    assert.equal(await post('/api/settings/diff/split'), 200);
+    assert.deepEqual(await settings(), { theme: 'dimmed', density: 'comfortable', diff: 'split' });
+    for (const path of ['/', '/t/T9', '/index.html']) assert.ok((await page(path)).startsWith('<!doctype html><html data-theme="dimmed" data-density="comfortable" lang="en">'), path);
+    assert.deepEqual(JSON.parse(readFileSync(join(stateDir, 'panel.json'), 'utf8')), { decided: [], settings: { theme: 'dimmed', diff: 'split' } }, 'only what differs from how the page starts is written');
+
+    const kept = readFileSync(join(stateDir, 'panel.json'), 'utf8');
+    for (const path of ['/api/settings/theme/pink', '/api/settings/colour/dark', '/api/settings/theme/dark%22%3E%3Cscript%3E', '/api/settings/theme/DARK', '/api/settings/__proto__/dark', '/api/settings/constructor/name', '/api/settings/theme', '/api/settings/theme/dark/extra']) {
+      assert.equal(await post(path), 404, path);
+    }
+    assert.equal(readFileSync(join(stateDir, 'panel.json'), 'utf8'), kept, 'what is refused is not written');
+
+    // A note somebody wrote by hand is believed only as far as the list goes, so nothing in it reaches the page as markup.
+    writeFileSync(join(stateDir, 'panel.json'), JSON.stringify({ decided: [], settings: { theme: '"><script>alert(1)</script>', density: 'compact', diff: 7, more: 'x' } }));
+    assert.deepEqual(await settings(), { theme: 'system', density: 'compact', diff: 'unified' });
+    const html = await page();
+    assert.ok(html.startsWith('<!doctype html><html data-theme="system" data-density="compact" lang="en">'));
+    assert.doesNotMatch(html, /alert/);
   } finally {
     await panel.close();
   }
