@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
-import { guard, guardHooks } from '../src/executor/guards.ts';
+import { guard } from '../src/executor/guards.ts';
 import { checksFor, sandboxProbe } from '../src/preflight.ts';
 import { run } from '../src/process.ts';
-import { commandSettings, confined, githubEnv, sandboxFor, sessionSettings, type Confine, type Sandbox } from '../src/sandbox.ts';
+import { commandSettings, confined, githubEnv, sandboxFor, type Confine, type Sandbox } from '../src/sandbox.ts';
 
 /** A config file in a fresh directory, with a ticket directory and a home directory beside it. */
 function place(sandbox: object = {}, checkout?: string) {
@@ -41,19 +41,11 @@ test('a ticket is confined to its directory, with credentials, the .env file and
   assert.equal(sandboxFor(dir, { ...config, sandbox: { ...config.sandbox, enabled: false } }, home), undefined);
 });
 
-test('the same confinement is given to the worker\'s shell and to commands stoXastic runs', () => {
+test('commands stoXastic runs use the same confinement as a worker\'s shell', () => {
   const { box } = place();
-  const session = sessionSettings(box);
-  assert.equal(session.enabled, true);
-  assert.equal(session.failIfUnavailable, true, 'no sandbox means no shell, never an unconfined one');
-  assert.equal(session.allowUnsandboxedCommands, false);
-  assert.equal(session.credentials, undefined);
-  // What the worker process holds to reach its model is kept from its shell.
-  assert.deepEqual(sessionSettings(box, ['ANTHROPIC_AUTH_TOKEN']).credentials, { envVars: [{ name: 'ANTHROPIC_AUTH_TOKEN', mode: 'deny' }] });
   const command = commandSettings(box) as { filesystem: Record<string, string[]>; network: { allowedDomains: string[] } };
-  assert.deepEqual(session.filesystem, { allowWrite: box.writable, denyWrite: box.locked, denyRead: box.unreadable, allowRead: box.readable });
   assert.deepEqual(command.filesystem, { denyRead: box.unreadable, allowRead: box.readable, allowWrite: box.writable, denyWrite: box.locked });
-  assert.deepEqual(command.network.allowedDomains, session.network?.allowedDomains);
+  assert.ok(command.network.allowedDomains.includes('github.com'));
 });
 
 test('file tools may write only inside the ticket, and not into git\'s own data', () => {
@@ -108,16 +100,12 @@ test('file tools cannot read what is closed, by any route', () => {
   assert.equal(guard('Write', { file_path: join(dir, 'innocent/authorized_keys') }, box).allow, false);
 });
 
-test('the guard runs as a hook before each file tool and denies with its reason', async () => {
+test('the guard denies a file tool with its reason', () => {
   const { home, box } = place();
-  const matcher = guardHooks(box).PreToolUse![0]!;
-  assert.equal(matcher.onFailure, 'block', 'a guard that breaks blocks the tool rather than letting it through');
-  assert.match('Read', new RegExp(`^(${matcher.matcher})$`));
-  const ask = (tool_name: string, tool_input: object) => matcher.hooks[0]!({ hook_event_name: 'PreToolUse', tool_name, tool_input } as never, undefined, { signal: new AbortController().signal });
-  assert.deepEqual(await ask('Read', { file_path: 'README.md' }), {});
-  const denied = (await ask('Read', { file_path: join(home, '.ssh/id_rsa') })) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
-  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(denied.hookSpecificOutput.permissionDecisionReason, /is not readable to workers/);
+  assert.deepEqual(guard('Read', { file_path: 'README.md' }, box), { allow: true });
+  const denied = guard('Read', { file_path: join(home, '.ssh/id_rsa') }, box);
+  assert.equal(denied.allow, false);
+  assert.match(denied.allow ? '' : denied.reason, /is not readable to workers/);
 });
 
 test('a worker gets the gh login to use inside the sandbox, where the keychain is out of reach', async () => {

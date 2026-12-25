@@ -8,7 +8,7 @@ import type { State, Ticket } from './core/model.ts';
 import { runSuite } from './eval/run.ts';
 import { renderComparison, renderResults, type Results } from './eval/score.ts';
 import { BUILT_IN_TASKS, loadTasks } from './eval/suite.ts';
-import { ClaudeExecutor } from './executor/claude.ts';
+import { WorkerExecutor } from './executor/worker.ts';
 import type { Executor } from './executor/executor.ts';
 import { resolveSeats } from './executor/roles.ts';
 import { learn } from './knowledge/learn.ts';
@@ -88,7 +88,7 @@ export function renderProviders(providers: Record<string, Definition>, config: C
       const unset = route.missing.filter((item) => /^[A-Z0-9_]+$/.test(item));
       const needs = [...(unset.length ? [`set ${unset.join(', ')}`] : []), ...(route.model ? [] : ['name a model'])];
       const place = use.includes(name) ? String(use.indexOf(name) + 1) : ' ';
-      return `  ${place} ${unset.length ? '✗' : '✓'} ${name.padEnd(width)}  ${provider.dialect.padEnd(9)}  ${provider.title}${needs.length ? `\n${' '.repeat(width + 8)}${needs.join('; ')}` : ''}`;
+      return `  ${place} ${unset.length ? '✗' : '✓'} ${name.padEnd(width)}  ${provider.title}${needs.length ? `\n${' '.repeat(width + 8)}${needs.join('; ')}` : ''}`;
     });
   return [`Model providers. In use, in order: ${use.join(', ')}`, '', ...rows].join('\n');
 }
@@ -178,7 +178,7 @@ export async function main(argv: string[]): Promise<void> {
   // Inside the sandbox the keychain is out of reach, so a worker gets the gh login's token to use GitHub with.
   const github = config.sandbox.enabled && config.sources.github ? await githubEnv() : {};
   const executor = () =>
-    new ClaudeExecutor({
+    new WorkerExecutor({
       routes: seats.work.routes,
       effort: seats.work.effort,
       seats: { review: seats.review, survey: seats.survey },
@@ -189,6 +189,7 @@ export async function main(argv: string[]): Promise<void> {
       sandbox: (dir) => sandboxFor(dir, config),
       env: { ...process.env, ...github },
       log,
+      stateDir: config.stateDir,
     });
   const unconfined = () => {
     if (!config.sandbox.enabled) log('the sandbox is off (sandbox.enabled is false): workers run commands as you, with nothing confining them');

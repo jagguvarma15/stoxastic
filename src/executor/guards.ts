@@ -1,6 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import type { HookCallbackMatcher, HookEvent } from '@anthropic-ai/claude-agent-sdk';
 import type { Sandbox } from '../sandbox.ts';
 
 export type Verdict = { allow: true } | { allow: false; reason: string };
@@ -66,24 +65,4 @@ export function guard(tool: string, input: unknown, box: Sandbox): Verdict {
   }
   if (!own && SECRET.test(basename(path))) return no(`${named} looks like a file of secrets outside your working directory.`);
   return { allow: true };
-}
-
-/** The guard as an Agent SDK hook: it runs before each file tool, and a hook that fails blocks the tool. */
-export function guardHooks(box: Sandbox): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
-  return {
-    PreToolUse: [
-      {
-        matcher: GUARDED.join('|'),
-        onFailure: 'block',
-        hooks: [
-          async (input) => {
-            if (input.hook_event_name !== 'PreToolUse') return {};
-            const verdict = guard(input.tool_name, input.tool_input, box);
-            if (verdict.allow) return {};
-            return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: verdict.reason } };
-          },
-        ],
-      },
-    ],
-  };
 }

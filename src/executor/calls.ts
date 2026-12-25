@@ -1,5 +1,6 @@
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Activity, Calling } from './executor.ts';
+import type { ChatEvent } from './chat.ts';
+import { parseArgs } from './chat.ts';
 
 /** The part of a tool's input a person reads first: the command, the file, the pattern. */
 const TELLING = ['command', 'file_path', 'pattern', 'path', 'url', 'query', 'description', 'kind', 'prompt', 'summary', 'note'];
@@ -13,72 +14,67 @@ export function brief(input: unknown): string {
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
-interface Block {
-  type?: string;
-  id?: string;
-  name?: string;
-  input?: unknown;
-  text?: string;
-  tool_use_id?: string;
-  is_error?: boolean;
-  content?: unknown;
-}
-
 /** The most of one message that is kept. A worker's running account is a sentence or two. */
 const MOST_SAID = 2000;
 
 /** The most of a failed call's output that is kept: its end, where a command says what went wrong. */
 const MOST_PRINTED = 1500;
 
-/** What a tool result printed, as text. A result is a string, or parts of which some are text. */
-function printed(content: unknown): string {
-  const parts = Array.isArray(content) ? (content as Block[]).filter((part) => part?.type === 'text').map((part) => part.text ?? '') : [typeof content === 'string' ? content : ''];
-  return parts.join('').trim().slice(-MOST_PRINTED);
-}
-
 /**
- * Follows a session's messages and returns what the session did: what it
- * said, each tool call as it begins, and each as it finishes, with whether it
- * worked and how long it took.
+ * Follows a Chat Completions stream and the tools it then runs, and returns
+ * what the session did: what it said, each tool call as it begins, and each as
+ * it finishes, with whether it worked and how long it took.
  */
 export class Calls {
   private open = new Map<string, Calling & { at: number }>();
   private said = new Set<string>();
+  private spoken = new Map<string, string>();
   private now: () => number;
+  private by?: string;
 
   constructor(now: () => number = Date.now) {
     this.now = now;
   }
 
-  read(message: SDKMessage): Activity[] {
-    if (message.type !== 'assistant' && message.type !== 'user') return [];
-    const content = message.message.content;
-    const blocks = (Array.isArray(content) ? content : []) as Block[];
-    const by = message.parent_tool_use_id ?? undefined;
-    const did: Activity[] = [];
-    for (const block of blocks) {
-      // A helper's words are for the worker that sent it. Its calls show what it did.
-      if (message.type === 'assistant' && block.type === 'text' && !by) {
-        const text = block.text?.trim() ?? '';
-        // One response arrives in parts, so the same words, or the same call, can be seen more than once.
-        const key = `${message.message.id}:${text}`;
-        if (!text || this.said.has(key)) continue;
-        this.said.add(key);
-        did.push({ kind: 'say', text: text.length > MOST_SAID ? `${text.slice(0, MOST_SAID - 1)}…` : text });
-      }
-      if (block.type === 'tool_use' && block.id && !this.open.has(block.id)) {
-        const call = { id: block.id, ...(by && { by }), name: block.name ?? 'unknown', input: brief(block.input) };
-        this.open.set(block.id, { ...call, at: this.now() });
-        did.push({ kind: 'call', ...call });
-      }
-      const started = block.type === 'tool_result' && block.tool_use_id ? this.open.get(block.tool_use_id) : undefined;
-      if (!started) continue;
-      this.open.delete(started.id);
-      const { at, ...call } = started;
-      // What worked is in the worker's own account. What failed is kept, for whoever asks why.
-      const output = block.is_error ? printed(block.content) : '';
-      did.push({ kind: 'tool', ...call, ok: !block.is_error, ms: this.now() - at, ...(output && { output }) });
+  /** Nested helper calls are marked with the call that sent the helper. */
+  nest(by: string | undefined): void {
+    this.by = by;
+  }
+
+  read(event: ChatEvent): Activity[] {
+    if (event.type === 'text') {
+      const text = `${this.spoken.get(event.id) ?? ''}${event.text}`;
+      this.spoken.set(event.id, text);
+      return [];
     }
-    return did;
+    if (event.type === 'done') {
+      const text = this.spoken.get(event.id)?.trim() ?? '';
+      this.spoken.delete(event.id);
+      if (!text || this.by) return [];
+      const key = `${event.id}:${text}`;
+      if (this.said.has(key)) return [];
+      this.said.add(key);
+      return [{ kind: 'say', text: text.length > MOST_SAID ? `${text.slice(0, MOST_SAID - 1)}…` : text }];
+    }
+    return [];
+  }
+
+  began(id: string, name: string, input: unknown): Activity {
+    const call = { id, ...(this.by && { by: this.by }), name, input: brief(input) };
+    this.open.set(id, { ...call, at: this.now() });
+    return { kind: 'call', ...call };
+  }
+
+  ended(id: string, ok: boolean, output?: string): Activity | undefined {
+    const started = this.open.get(id);
+    if (!started) return undefined;
+    this.open.delete(id);
+    const { at, ...call } = started;
+    const printed = !ok && output ? output.trim().slice(-MOST_PRINTED) : '';
+    return { kind: 'tool', ...call, ok, ms: this.now() - at, ...(printed && { output: printed }) };
+  }
+
+  fromCall(call: { id: string; function: { name: string; arguments: string } }): Activity {
+    return this.began(call.id, call.function.name, parseArgs(call.function.arguments));
   }
 }

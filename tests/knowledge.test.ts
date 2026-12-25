@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { loadConfig, type Config } from '../src/config.ts';
 import type { Report, State } from '../src/core/model.ts';
 import { turnPrompt, type Consult, type Consulted, type Executor, type Turn, type TurnResult } from '../src/executor/executor.ts';
-import { ClaudeExecutor } from '../src/executor/claude.ts';
+import { WorkerExecutor } from '../src/executor/worker.ts';
 import { offered, resolveSeats } from '../src/executor/roles.ts';
 import { learn } from '../src/knowledge/learn.ts';
 import { live, noteFacts, Notes, renderNotes } from '../src/knowledge/notes.ts';
@@ -27,26 +27,26 @@ const config = (body: object, env: Record<string, string> = {}) => {
 test('each role runs where the config puts it, and elsewhere where everything runs', () => {
   const { models } = config({
     models: {
-      use: ['claude', 'ollama'],
-      settings: { claude: { model: 'claude-opus-5-5' }, ollama: { model: 'qwen3-coder' }, openrouter: { model: 'some/model' } },
-      roles: { review: { use: 'openrouter', model: 'other/reviewer', effort: 'high' }, survey: { model: 'claude-haiku-5-5', effort: 'low' } },
+      use: ['openrouter', 'ollama'],
+      settings: { openrouter: { model: 'some/model' }, ollama: { model: 'qwen3-coder' } },
+      roles: { review: { use: 'openrouter', model: 'other/reviewer', effort: 'high' }, survey: { model: 'small/model', effort: 'low' } },
     },
   });
   const seats = resolveSeats(models, providers, {});
-  assert.deepEqual(seats.work.routes.map((route) => `${route.name} ${route.model}`), ['claude claude-opus-5-5', 'ollama qwen3-coder']);
+  assert.deepEqual(seats.work.routes.map((route) => `${route.name} ${route.model}`), ['openrouter some/model', 'ollama qwen3-coder']);
   assert.equal(seats.work.effort, undefined);
   // The reviewer is another model on another provider, which is what makes its reading independent.
   assert.deepEqual(seats.review.routes.map((route) => `${route.name} ${route.model}`), ['openrouter other/reviewer']);
   assert.equal(seats.review.effort, 'high');
   // A role's model replaces the first provider's only.
-  assert.deepEqual(seats.survey.routes.map((route) => `${route.name} ${route.model}`), ['claude claude-haiku-5-5', 'ollama qwen3-coder']);
+  assert.deepEqual(seats.survey.routes.map((route) => `${route.name} ${route.model}`), ['openrouter small/model', 'ollama qwen3-coder']);
   // Each place a session may run is checked once before starting. A provider used with two models is named with each.
-  const executor = new ClaudeExecutor({ routes: seats.work.routes, seats: { review: seats.review, survey: seats.survey }, secrets: [], allowedTools: [], disallowedTools: [], cooldownSeconds: 300 });
-  assert.deepEqual(executor.probes().map((probe) => probe.name), ['Model (claude · claude-opus-5-5)', 'Model (ollama)', 'Model (openrouter)', 'Model (claude · claude-haiku-5-5)']);
+  const executor = new WorkerExecutor({ routes: seats.work.routes, seats: { review: seats.review, survey: seats.survey }, secrets: [], allowedTools: [], disallowedTools: [], cooldownSeconds: 300 });
+  assert.deepEqual(executor.probes().map((probe) => probe.name), ['Model (openrouter · some/model)', 'Model (ollama)', 'Model (openrouter · other/reviewer)', 'Model (openrouter · small/model)']);
 
   assert.throws(() => config({ models: { roles: { explore: { model: 'x' } } } }), /roles/);
   assert.throws(() => config({ models: { roles: { review: { effort: 'extreme' } } } }), /effort/);
-  assert.throws(() => resolveSeats({ use: ['claude'], settings: {}, roles: { review: { use: ['nowhere'] } } }, providers, {}), /Unknown model provider "nowhere"/);
+  assert.throws(() => resolveSeats({ use: ['openrouter'], settings: {}, roles: { review: { use: ['nowhere'] } } }, providers, {}), /Unknown model provider "nowhere"/);
 });
 
 test('a session is offered the tools it is allowed, and no others', () => {
@@ -125,7 +125,7 @@ function setup(extra: Partial<Config> = {}) {
     sandbox: { enabled: false, network: [], deny: [], write: [] },
     knowledge: { auto: true },
     proof: { checks: [], review: false, rounds: 3, checkMinutes: 1, clean: false, points: false },
-    models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
+    models: { use: ['openrouter'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [] },
     sources: { local: { allow: ['alice'] } },
     ...extra,

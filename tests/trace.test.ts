@@ -8,55 +8,48 @@ import { brief, Calls } from '../src/executor/calls.ts';
 import { span } from '../src/span.ts';
 import { renderStats, renderTrace, Trace, type Traced, type TraceEvent } from '../src/trace.ts';
 
-/** A session message, as far as the tool-call reader reads one. */
-const fed = (calls: Calls, type: string, content: unknown, from: { id?: string; by?: string } = {}) =>
-  calls.read({ type, parent_tool_use_id: from.by ?? null, message: { id: from.id ?? 'm1', content } } as unknown as Parameters<Calls['read']>[0]);
-
 test('a tool call is reported when it begins and when its result comes back, with how long it took and whether it worked', () => {
   let now = 1000;
   const calls = new Calls(() => now);
-  const use = (id: string, name: string, input: object) => ({ type: 'tool_use', id, name, input });
+  calls.read({ type: 'text', id: 'm1', text: 'Looking.' });
+  assert.deepEqual(calls.read({ type: 'done', id: 'm1', finish: 'stop' }), [{ kind: 'say', text: 'Looking.' }]);
   const read = { name: 'Read', input: '/repo/src/login.ts' };
   const bash = { name: 'Bash', input: 'npm test' };
-  assert.deepEqual(fed(calls, 'assistant', [{ type: 'text', text: 'Looking.' }, use('a', 'Read', { file_path: '/repo/src/login.ts' })]), [
-    { kind: 'say', text: 'Looking.' },
-    { kind: 'call', id: 'a', ...read },
-  ]);
-  // The same response can arrive again in a later part.
-  assert.deepEqual(fed(calls, 'assistant', [{ type: 'text', text: 'Looking.' }, use('a', 'Read', { file_path: '/repo/src/login.ts' }), use('b', 'Bash', { command: 'npm test', description: 'Run the tests' })]), [{ kind: 'call', id: 'b', ...bash }]);
+  assert.deepEqual(calls.began('a', 'Read', { file_path: '/repo/src/login.ts' }), { kind: 'call', id: 'a', ...read });
+  assert.deepEqual(calls.began('b', 'Bash', { command: 'npm test', description: 'Run the tests' }), { kind: 'call', id: 'b', ...bash });
   now = 1012;
-  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'a' }]), [{ kind: 'tool', id: 'a', ...read, ok: true, ms: 12 }]);
+  assert.deepEqual(calls.ended('a', true), { kind: 'tool', id: 'a', ...read, ok: true, ms: 12 });
   now = 9200;
-  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'b', is_error: true }]), [{ kind: 'tool', id: 'b', ...bash, ok: false, ms: 8200 }]);
-  // A result nobody asked for, and plain text, are not tool calls.
-  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'zzz' }]), []);
-  assert.deepEqual(fed(calls, 'user', 'thanks'), []);
-  assert.deepEqual(fed(calls, 'result', []), []);
+  assert.deepEqual(calls.ended('b', false), { kind: 'tool', id: 'b', ...bash, ok: false, ms: 8200 });
+  assert.equal(calls.ended('zzz', true), undefined);
 });
 
 test('a call that failed keeps the end of what it printed, and one that worked keeps nothing', () => {
   const calls = new Calls(() => 0);
-  const use = (id: string) => ({ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } });
   const done = { kind: 'tool', name: 'Bash', input: 'npm test', ms: 0 };
-  fed(calls, 'assistant', [use('a'), use('b'), use('c'), use('d')]);
-  const [long] = fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: [{ type: 'text', text: `${'x'.repeat(3000)}\nexpected 2, ` }, { type: 'image' }, { type: 'text', text: 'got 4\n' }] }]);
+  for (const id of ['a', 'b', 'c', 'd']) calls.began(id, 'Bash', { command: 'npm test' });
+  const long = calls.ended('a', false, `${'x'.repeat(3000)}\nexpected 2, got 4\n`);
   assert.ok(long?.kind === 'tool' && long.output?.length === 1500 && long.output.endsWith('expected 2, got 4'), JSON.stringify(long));
-  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'b', is_error: true, content: 'Exit code 1' }]), [{ ...done, id: 'b', ok: false, output: 'Exit code 1' }]);
-  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'c', is_error: true, content: '  ' }]), [{ ...done, id: 'c', ok: false }]);
-  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'd', content: 'all 12 passed' }]), [{ ...done, id: 'd', ok: true }]);
+  assert.deepEqual(calls.ended('b', false, 'Exit code 1'), { ...done, id: 'b', ok: false, output: 'Exit code 1' });
+  assert.deepEqual(calls.ended('c', false, '  '), { ...done, id: 'c', ok: false });
+  assert.deepEqual(calls.ended('d', true, 'all 12 passed'), { ...done, id: 'd', ok: true });
 });
 
-test('what a worker says is kept, what it thinks is not, and a helper is known by the call that sent it', () => {
+test('what a worker says is kept, and a helper is known by the call that sent it', () => {
   const calls = new Calls(() => 0);
-  assert.deepEqual(fed(calls, 'assistant', [{ type: 'thinking', thinking: 'They will not like this.' }, { type: 'text', text: '  ' }]), []);
-  assert.deepEqual(fed(calls, 'assistant', [{ type: 'text', text: 'Looking.' }], { id: 'm2' }), [{ kind: 'say', text: 'Looking.' }]);
-  assert.deepEqual(fed(calls, 'assistant', [{ type: 'text', text: 'Looking.' }], { id: 'm3' }), [{ kind: 'say', text: 'Looking.' }], 'the same words said later are said again');
-  const long = fed(calls, 'assistant', [{ type: 'text', text: 'x'.repeat(5000) }], { id: 'm4' })[0];
+  calls.read({ type: 'text', id: 'm2', text: 'Looking.' });
+  assert.deepEqual(calls.read({ type: 'done', id: 'm2', finish: 'stop' }), [{ kind: 'say', text: 'Looking.' }]);
+  calls.read({ type: 'text', id: 'm3', text: 'Looking.' });
+  assert.deepEqual(calls.read({ type: 'done', id: 'm3', finish: 'stop' }), [{ kind: 'say', text: 'Looking.' }], 'the same words said later are said again');
+  calls.read({ type: 'text', id: 'm4', text: 'x'.repeat(5000) });
+  const long = calls.read({ type: 'done', id: 'm4', finish: 'stop' })[0];
   assert.equal(long?.kind === 'say' && long.text.length, 2000);
 
-  const helper = fed(calls, 'assistant', [{ type: 'text', text: 'I will search.' }, { type: 'tool_use', id: 'g', name: 'Grep', input: { pattern: 'limit' } }], { id: 'm5', by: 'agent' });
-  assert.deepEqual(helper, [{ kind: 'call', id: 'g', by: 'agent', name: 'Grep', input: 'limit' }]);
-  assert.deepEqual(fed(calls, 'user', [{ type: 'tool_result', tool_use_id: 'g' }], { by: 'agent' }), [{ kind: 'tool', id: 'g', by: 'agent', name: 'Grep', input: 'limit', ok: true, ms: 0 }]);
+  calls.nest('agent');
+  calls.read({ type: 'text', id: 'm5', text: 'I will search.' });
+  assert.deepEqual(calls.read({ type: 'done', id: 'm5', finish: 'stop' }), []);
+  assert.deepEqual(calls.began('g', 'Grep', { pattern: 'limit' }), { kind: 'call', id: 'g', by: 'agent', name: 'Grep', input: 'limit' });
+  assert.deepEqual(calls.ended('g', true), { kind: 'tool', id: 'g', by: 'agent', name: 'Grep', input: 'limit', ok: true, ms: 0 });
 });
 
 test("a tool call's input is shown as its most telling part, on one line", () => {

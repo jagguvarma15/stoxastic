@@ -46,37 +46,30 @@ test('token counts are written so they read at a glance', () => {
   assert.deepEqual([0, 950, 1000, 1200, 12_400, 999_400, 999_600, 1_500_000, 20_000_000, 200_000_000].map(compact), ['0', '950', '1k', '1.2k', '12k', '999k', '1M', '1.5M', '20M', '200M']);
 });
 
-/** A session message, as far as the meter reads one. */
-const fed = (meter: Meter, message: object) => meter.read(message as Parameters<Meter['read']>[0]);
-const started = (id: string, usage: object, parent: string | null = null) => ({ type: 'stream_event', parent_tool_use_id: parent, event: { type: 'message_start', message: { id, usage } } });
-const finished = (usage: object, parent: string | null = null) => ({ type: 'stream_event', parent_tool_use_id: parent, event: { type: 'message_delta', usage } });
-
 test("a turn's tokens are counted while it runs: what was sent when a response starts, what was written when it ends", () => {
   const meter = new Meter();
-  assert.equal(fed(meter, started('m1', { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 1 })), false, 'a count is not final until the response ends');
+  assert.equal(meter.read({ type: 'start', id: 'm1', usage: { prompt_tokens: 1000, completion_tokens: 1 } }), false, 'a count is not final until the response ends');
   assert.deepEqual(meter.total(), { input: 1000, output: 1 });
-  assert.equal(fed(meter, { type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta' } }), false);
+  assert.equal(meter.read({ type: 'text', id: 'm1', text: 'Hi' }), false);
   // A count the provider leaves out at the end keeps the value it had at the start.
-  assert.equal(fed(meter, finished({ output_tokens: 250, input_tokens: null, cache_read_input_tokens: null, cache_creation_input_tokens: null, server_tool_use: null })), true);
+  assert.equal(meter.read({ type: 'usage', id: 'm1', usage: { completion_tokens: 250 }, done: true }), true);
   assert.deepEqual(meter.total(), { input: 1000, output: 250 });
-  // The finished message repeats a response already counted.
-  assert.equal(fed(meter, { type: 'assistant', message: { id: 'm1', usage: { input_tokens: 10, output_tokens: 1 } } }), false);
 
   // A provider that corrects its first count at the end is believed.
-  fed(meter, started('m2', { input_tokens: 21_000, output_tokens: 0 }));
-  fed(meter, finished({ input_tokens: 2000, output_tokens: 80 }));
+  meter.read({ type: 'start', id: 'm2', usage: { prompt_tokens: 21_000, completion_tokens: 0 } });
+  meter.read({ type: 'usage', id: 'm2', usage: { prompt_tokens: 2000, completion_tokens: 80 }, done: true });
   assert.deepEqual(meter.total(), { input: 3000, output: 330 });
 });
 
-test('a subagent answering at the same time is counted apart, and a response that never streamed is counted from its message', () => {
+test('a nested helper answering is counted apart, and a later response adds to the turn', () => {
   const meter = new Meter();
-  fed(meter, started('main', { input_tokens: 100, output_tokens: 0 }));
-  fed(meter, started('sub', { input_tokens: 40, output_tokens: 0 }, 'toolu_1'));
-  fed(meter, finished({ output_tokens: 7 }, 'toolu_1'));
-  fed(meter, finished({ output_tokens: 30 }));
+  meter.read({ type: 'start', id: 'main', usage: { prompt_tokens: 100, completion_tokens: 0 } });
+  meter.read({ type: 'start', id: 'sub', usage: { prompt_tokens: 40, completion_tokens: 0 } });
+  meter.read({ type: 'usage', id: 'sub', usage: { prompt_tokens: 40, completion_tokens: 7 }, done: true });
+  meter.read({ type: 'usage', id: 'main', usage: { prompt_tokens: 100, completion_tokens: 30 }, done: true });
   assert.deepEqual(meter.total(), { input: 140, output: 37 });
 
-  assert.equal(fed(meter, { type: 'assistant', message: { id: 'quiet', usage: { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: null } } }), true);
+  assert.equal(meter.read({ type: 'usage', id: 'quiet', usage: { prompt_tokens: 5, completion_tokens: 2 }, done: true }), true);
   assert.deepEqual(meter.total(), { input: 145, output: 39 });
-  assert.equal(fed(meter, { type: 'result' }), false);
+  assert.equal(meter.read({ type: 'done', id: 'quiet', finish: 'stop' }), false);
 });

@@ -36,7 +36,7 @@ for prompt in "$root"/prompts/*.md; do
   [ -f "$installed/prompts/$(basename "$prompt")" ] || fail "prompts/$(basename "$prompt") is missing"
 done
 # Building the executor reads the worker's prompts from where the installed code looks for them.
-node -e "import('$installed/dist/executor/claude.js').then((m) => new m.ClaudeExecutor({ routes: [], secrets: [], allowedTools: [], disallowedTools: [], cooldownSeconds: 1 }))" || fail "the executor does not load"
+node -e "import('$installed/dist/executor/worker.js').then((m) => new m.WorkerExecutor({ routes: [], secrets: [], allowedTools: [], disallowedTools: [], cooldownSeconds: 1 }))" || fail "the executor does not load"
 
 "$stoxastic" panel >panel.log &
 panel=$!

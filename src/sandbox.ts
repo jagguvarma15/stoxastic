@@ -3,7 +3,6 @@ import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { SandboxSettings } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from './config.ts';
 import { run, type RunOptions } from './process.ts';
 
@@ -71,25 +70,7 @@ export function sandboxFor(dir: string, config: Config, home = homedir()): Sandb
   };
 }
 
-/**
- * The confinement as the Agent SDK takes it, for a worker's shell. `withheld`
- * names what the worker process holds to reach its model: its shell commands
- * are run without them.
- */
-export function sessionSettings(box: Sandbox, withheld: string[] = []): SandboxSettings {
-  return {
-    enabled: true,
-    // No sandbox, no shell: a worker never falls back to running unconfined.
-    failIfUnavailable: true,
-    allowUnsandboxedCommands: false,
-    network: { allowedDomains: box.hosts, allowLocalBinding: true },
-    filesystem: { allowWrite: box.writable, denyWrite: box.locked, denyRead: box.unreadable, allowRead: box.readable },
-    enableWeakerNetworkIsolation: box.trust,
-    ...(withheld.length > 0 && { credentials: { envVars: withheld.map((name) => ({ name, mode: 'deny' as const })) } }),
-  };
-}
-
-/** The same confinement as the sandbox runtime's own settings file, for a command stoXastic runs. */
+/** The confinement as the sandbox runtime's own settings file, for a command. */
 export function commandSettings(box: Sandbox): object {
   return {
     network: { allowedDomains: box.hosts, deniedDomains: [], allowLocalBinding: true },
