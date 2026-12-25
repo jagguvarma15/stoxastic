@@ -2,7 +2,7 @@
 
 Said "stochastic". The X is the Greek letter chi (χ), as in arXiv. The command, the config file and every path are lowercase: `stoxastic`.
 
-A proactive coding agent. It listens where your team already talks, takes a request from someone allowed to ask, works on it alone in its own Claude session and git worktree, opens a pull request, follows its CI and review, and answers in the same conversation when there is a result. People merge; stoXastic never does.
+A proactive coding agent. It listens where your team already talks, takes a request from someone allowed to ask, works on it alone in its own session and git worktree, opens a pull request, follows its CI and review, and answers in the same conversation when there is a result. People merge; stoXastic never does.
 
 One principle decides every design question: **take as little human attention as possible, and give as much value as possible.**
 
@@ -10,11 +10,11 @@ One principle decides every design question: **take as little human attention as
 - It confirms a request once, then stays quiet until it has a result, one concrete question, or a failure to report.
 - It reports honestly: an unfinished draft is "blocked", never "ready".
 
-The design is inspired by DeepSeek's [dsh-superagent prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) and its domain model. The code here is our own, built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk).
+The design is inspired by DeepSeek's [dsh-superagent prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) and its domain model. The code here is our own. The worker talks to models through the OpenAI Chat Completions API.
 
 ## Try it
 
-Requires Node 24 or later and a model to work with: a logged-in Claude Code by default, or any provider in [Choosing where the model runs](#choosing-where-the-model-runs). From a clone there is no build step; Node runs the TypeScript directly.
+Requires Node 24 or later and a model to work with: OpenRouter by default, or any provider in [Choosing where the model runs](#choosing-where-the-model-runs). From a clone there is no build step; Node runs the TypeScript directly.
 
 ```bash
 npm install
@@ -316,11 +316,11 @@ The panel's look follows [Primer](https://primer.style), GitHub's design system:
 
 ## Choosing where the model runs
 
-The worker is always the Claude Agent SDK: one agent loop, one set of tools, one set of rules. What changes is where its model requests go. Each destination is a **provider**, defined by one JSON file in [`providers/`](providers), and chosen in one place:
+The worker is an in-process loop: one set of tools, one set of rules. The host process holds provider keys and posts Chat Completions requests. Each destination is a **provider**, defined by one JSON file in [`providers/`](providers), and chosen in one place:
 
 ```json
 "models": {
-  "use": ["claude", "openrouter", "ollama"],
+  "use": ["openrouter", "ollama"],
   "settings": {
     "openrouter": { "model": "<a model OpenRouter serves>" },
     "ollama": { "model": "qwen3-coder", "contextWindow": 65536 }
@@ -342,25 +342,15 @@ bin/stoxastic.js check --provider ollama --model qwen3-coder
 
 tests one provider without editing the config. `STOXASTIC_PROVIDER` (a name, or several with commas) and `STOXASTIC_MODEL` do the same for `run` and `once`.
 
-| Provider | Reached | Set | Start it with |
-| --- | --- | --- | --- |
-| `claude` (default) | by Claude Code itself | nothing: `claude auth login` | |
-| `bedrock`, `vertex`, `foundry` | by Claude Code itself | `AWS_REGION`; `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION`; `ANTHROPIC_FOUNDRY_RESOURCE` | |
-| `anthropic` | passed through | `ANTHROPIC_API_KEY` | |
-| `openrouter` | passed through | `OPENROUTER_API_KEY` | |
-| `deepseek`, `kimi`, `glm` | passed through | `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY` | |
-| `ollama` | passed through | nothing | `scripts/providers/serve-ollama.sh` |
-| `vllm` | passed through | nothing | `scripts/providers/serve-vllm.sh` |
-| `nim` (self-hosted NVIDIA NIM) | passed through | nothing | `scripts/providers/serve-nim.sh` |
-| `lmstudio`, `llamacpp` | passed through | nothing | `scripts/providers/serve-lmstudio.sh`, `serve-llamacpp.sh` |
-| `custom` | passed through | `CUSTOM_BASE_URL` | |
-| `openai` | translated | `OPENAI_API_KEY` | |
-| `gemini` | translated | `GEMINI_API_KEY` | |
-| `nvidia` (NVIDIA's hosted catalog) | translated | `NVIDIA_API_KEY` | |
-| `groq`, `mistral`, `xai`, `together`, `fireworks`, `cerebras` | translated | `GROQ_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY` | |
-| `custom-openai` | translated | `CUSTOM_OPENAI_BASE_URL` | |
+| Provider | Set | Start it with |
+| --- | --- | --- |
+| `openrouter` (default) | `OPENROUTER_API_KEY` | |
+| `ollama` | nothing | `scripts/providers/serve-ollama.sh` |
+| `vllm` | nothing | `scripts/providers/serve-vllm.sh` |
+| `nim` (self-hosted NVIDIA NIM) | nothing | `scripts/providers/serve-nim.sh` |
+| `lmstudio`, `llamacpp` | nothing | `scripts/providers/serve-lmstudio.sh`, `serve-llamacpp.sh` |
 
-Only `claude` and `anthropic` come with a default model. For every other provider, name the model in `models.settings.<provider>.model`: model names change too often to ship defaults that stay right. `custom` covers any gateway that speaks the Anthropic Messages API, such as LiteLLM, Vercel AI Gateway or Cloudflare AI Gateway.
+Every provider needs a model named in `models.settings.<provider>.model`: model names change too often to ship defaults that stay right. Local servers speak Chat Completions at `{baseUrl}/chat/completions`, with `baseUrl` ending in `/v1`.
 
 ### A model for each kind of session
 
@@ -374,10 +364,10 @@ stoXastic runs three kinds of session, and each can have its own model:
 
 ```json
 "models": {
-  "use": ["claude", "openrouter"],
+  "use": ["openrouter", "ollama"],
   "roles": {
     "review": { "use": "openrouter", "model": "<another strong model>", "effort": "high" },
-    "survey": { "model": "claude-haiku-5-5", "effort": "low" }
+    "survey": { "use": "ollama", "model": "qwen3-coder", "effort": "low" }
   }
 }
 ```
@@ -388,18 +378,15 @@ Inside a turn, the worker hands its searching to an `explore` agent that can onl
 
 A worker is offered exactly the tools in `executor.allowedTools`. Tools it may not use are not described to the model at all, which saves their descriptions on every request.
 
-### The model router
+### Keys, sessions and failover
 
-Providers other than Claude Code's own are reached through a router inside stoXastic (`src/router/`). It listens on this machine only and speaks the Anthropic Messages API to the worker.
+**Keys stay out of shell commands.** The host process holds provider keys and calls `POST {baseUrl}/chat/completions`. A worker's shell commands run with every provider key removed. The real key never leaves the stoXastic process.
 
-- **Passed through**: the provider already speaks that API. The router swaps in the real key and, for providers that serve other models, the model name. Prompt caching and thinking pass untouched.
-- **Translated**: the provider speaks the OpenAI Chat Completions API. The router converts each request and streams the answer back in Anthropic's form. Text, images, tool calls and tool results cross over. Prompt-caching controls, extended thinking, documents and Anthropic's server-side tools (such as web search) do not; that API has no place for them.
+**Sessions.** Each ticket's conversation is kept under the state directory and resumed on the next turn. A ticket stays on the provider its session lives on while that provider works.
 
-**Keys stay out of the worker.** A worker runs shell commands a model chose. Its environment has every provider key removed, and for a routed provider it holds only the router's local address and a random token that stops working when its turn ends. The real key never leaves the stoXastic process. Two limits: with `claude` and an `ANTHROPIC_API_KEY`, and with the cloud providers, Claude Code needs the credentials itself, so the worker's shell can see them as before.
+**Failover.** When a provider fails (a refused key, no quota, nobody answering, a server error) and the worker has reported nothing, the turn runs again on the next provider in `use`. The failed one is passed over for `models.cooldownSeconds` (300 by default). Work that fails on its own merits is not retried elsewhere. When a ticket has to move, the new session gets the ticket's whole history.
 
-**Failover.** When a provider fails (a refused key, no quota, nobody answering, a server error) and the worker has reported nothing, the turn runs again on the next provider in `use`. The failed one is passed over for `models.cooldownSeconds` (300 by default). Work that fails on its own merits is not retried elsewhere. A ticket stays on the provider its session lives on while that provider works; when it has to move, the new session gets the ticket's whole history, but not the old session's memory of what it did.
-
-**Other models are best effort.** Claude Code's prompts and tools are tuned for Claude. Other models drive the same tools with varying skill, and a small one may not manage at all. Give local models a large context window: the worker's instructions alone run to tens of thousands of tokens, and a server with a small default cuts them off without saying so. `serve-ollama.sh` sets 65536.
+Give local models a large context window: the worker's instructions need room, and a server with a small default cuts them off without saying so. `serve-ollama.sh` sets 65536. When `contextWindow` is set, the worker compacts the conversation before that window is exceeded.
 
 ### Adding a provider
 
@@ -408,14 +395,13 @@ Put a JSON file in a `providers/` folder next to your config. The file's name is
 ```json
 {
   "title": "Our in-house gateway",
-  "dialect": "openai",
   "baseUrl": "https://llm.internal.example/v1",
   "keyEnv": "INHOUSE_API_KEY",
   "model": "house-coder"
 }
 ```
 
-`dialect` is `anthropic` (pass through), `openai` (translate) or `native` (Claude Code reaches it itself). The other fields are described in `src/providers.ts`.
+`baseUrl` includes `/v1`. Completions are posted to `{baseUrl}/chat/completions`. The other fields are described in `src/providers.ts`.
 
 ## Measuring stoXastic
 
@@ -499,7 +485,7 @@ Source ──Trigger──▶ gate ──accept──▶ Ticket ──turn──
 | Disposition | The record of what happened to a Trigger: accept, follow-up, resume, stop or ignore. Every Trigger gets one | `src/core/engine.ts` |
 | Mandate | Why a Ticket's work may be done: who asked, where, for what, under which policy version | `src/core/model.ts` |
 | Ticket | A unit of authorized work. It defines its own state from reports, not from the session | `src/core/engine.ts` |
-| Executor | Runs one turn of work. One Claude session and one directory per Ticket, resumed across turns | `src/executor/` |
+| Executor | Runs one turn of work. One session and one directory per Ticket, resumed across turns | `src/executor/` |
 | Report | What a worker tells the host: progress, waiting, ready, blocked, failed or dropped. Only the ones a person can act on reach the thread | `prompts/worker.md` |
 
 The rules that matter:
@@ -521,7 +507,7 @@ The core (`src/core/`) is pure and has no dependencies. Sources and the Executor
 - A worker runs commands as your OS user, inside [the sandbox](#the-sandbox), with the tools in `executor.allowedTools` (Bash included by default). Read what the sandbox does not do before you start.
 - Only allowed people's messages and reviews reach a worker. This is stricter than the reference design, which delivers every message on a subscribed thread as context.
 - `disallowedTools` guards against mistakes; it is not the sandbox.
-- Provider keys never reach a worker: requests go through [the model router](#the-model-router), which holds them, and the `.env` file is closed to workers. Nothing else `.env` sets reaches a worker either, except `GH_TOKEN` and `GITHUB_TOKEN`.
+- Provider keys stay in the stoXastic process: the host calls the model, shell commands run without those keys, and the `.env` file is closed to workers. Nothing else `.env` sets reaches a worker either, except `GH_TOKEN` and `GITHUB_TOKEN`.
 
 ## Not built yet
 
