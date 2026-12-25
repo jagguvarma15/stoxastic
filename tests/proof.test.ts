@@ -228,7 +228,7 @@ function setup(proof: Partial<Config['proof']> = {}, limits: Partial<Limits> = {
     sandbox: { enabled: false, network: [], deny: [], write: [] },
     knowledge: { auto: true },
     proof: { checks: [], review: true, rounds: 3, checkMinutes: 1, clean: false, points: false, ...proof },
-    models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
+    models: { use: ['openrouter'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [], prepare: REPO },
     sources: { local: { allow: ['alice'] } },
   };

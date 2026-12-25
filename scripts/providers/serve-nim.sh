@@ -18,6 +18,6 @@ mkdir -p "$cache"
 
 # The key reaches the registry on standard input and the container by name, never on a command line.
 printf '%s' "$NGC_API_KEY" | docker login nvcr.io --username '$oauthtoken' --password-stdin
-use_with nim "$STOXASTIC_MODEL" "http://localhost:$port"
+use_with nim "$STOXASTIC_MODEL" "http://localhost:$port/v1"
 echo
 exec docker run --rm --gpus all --shm-size=16g -e NGC_API_KEY -v "$cache:/opt/nim/.cache" -p "$port:8000" "$NIM_IMAGE"

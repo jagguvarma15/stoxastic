@@ -15,7 +15,7 @@ function config(github?: Partial<NonNullable<Config['sources']['github']>>, prep
     sandbox: { enabled: false, network: [], deny: [], write: [] },
     knowledge: { auto: true },
     proof: { checks: [], review: true, rounds: 3, checkMinutes: 15, clean: false, points: false },
-    models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
+    models: { use: ['openrouter'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: {
       local: { allow: ['alice'] },
@@ -27,9 +27,9 @@ function config(github?: Partial<NonNullable<Config['sources']['github']>>, prep
 /** An executor with one model provider per check given, named in order. */
 const executor = (...probes: Array<() => Promise<string>>): Executor => ({
   run: async () => ({ reports: [], finalText: '' }),
-  probes: () => probes.map((run, index) => ({ name: `Model (${['claude', 'ollama'][index]})`, run })),
+  probes: () => probes.map((run, index) => ({ name: `Model (${['openrouter', 'ollama'][index]})`, run })),
 });
-const loggedIn = executor(async () => 'claude · claude-opus-5-5');
+const loggedIn = executor(async () => 'openrouter · some/model');
 
 /** A fake gh and git: each answer is keyed by the command line, and an Error answer is thrown. */
 function runner(answers: Record<string, string | Error>): Runner & { calls: string[] } {
@@ -55,18 +55,18 @@ const healthy = {
 test('a ready setup passes every check, one line each', async () => {
   const { ok, lines } = await preflight(checksFor(config({}), loggedIn, runner(healthy)));
   assert.equal(ok, true);
-  assert.deepEqual(lines, ['✓ Model (claude): claude · claude-opus-5-5', '✓ GitHub: acme/app as alice', '✓ Checkout: /clone (default branch main)']);
+  assert.deepEqual(lines, ['✓ Model (openrouter): openrouter · some/model', '✓ GitHub: acme/app as alice', '✓ Checkout: /clone (default branch main)']);
 });
 
 test('every failure is reported, not only the first', async () => {
   const loggedOut = executor(async () => {
-    throw new Error('OAuth session expired. Log Claude Code in with: claude auth login');
+    throw new Error('openrouter answered 401: invalid key. Check OPENROUTER_API_KEY in .env.');
   });
   const gh = new ProcessError('gh api', 'To get started with GitHub CLI, please run:  gh auth login');
   const fake = runner({ ...healthy, 'gh api repos/acme/app --jq .permissions.push': gh, 'gh api user --jq .login': gh });
   const { ok, lines } = await preflight(checksFor(config({}), loggedOut, fake));
   assert.equal(ok, false);
-  assert.match(lines[0] ?? '', /^✗ Model \(claude\): OAuth session expired/);
+  assert.match(lines[0] ?? '', /^✗ Model \(openrouter\): openrouter answered 401/);
   assert.equal(lines[1], '✗ GitHub: gh is not logged in. Log it in with: gh auth login');
   assert.match(lines[2] ?? '', /^✓ Checkout/);
 });
@@ -97,11 +97,11 @@ test('remote URLs of every common shape name their repository', () => {
 
 test('only what the config uses is checked', async () => {
   const fake = runner(healthy);
-  assert.deepEqual((await preflight(checksFor(config(), loggedIn, fake))).lines, ['✓ Model (claude): claude · claude-opus-5-5']);
+  assert.deepEqual((await preflight(checksFor(config(), loggedIn, fake))).lines, ['✓ Model (openrouter): openrouter · some/model']);
   // A prepare command replaces the worktree, so the checkout is left alone.
   assert.deepEqual(
     checksFor(config({}, 'make-checkout'), loggedIn, fake).map((check) => check.name),
-    ['Model (claude)', 'GitHub'],
+    ['Model (openrouter)', 'GitHub'],
   );
   assert.deepEqual(fake.calls, []);
 });
@@ -112,7 +112,7 @@ test('one working model provider is enough to start; with none, stoXastic does n
   };
   const one = await preflight(checksFor(config(), executor(down, async () => 'ollama · qwen3-coder at http://localhost:11434')));
   assert.equal(one.ok, true);
-  assert.deepEqual(one.lines, ['✗ Model (claude): Failed to authenticate', '✓ Model (ollama): ollama · qwen3-coder at http://localhost:11434']);
+  assert.deepEqual(one.lines, ['✗ Model (openrouter): Failed to authenticate', '✓ Model (ollama): ollama · qwen3-coder at http://localhost:11434']);
 
   const none = await preflight(checksFor(config(), executor(down, down)));
   assert.equal(none.ok, false);

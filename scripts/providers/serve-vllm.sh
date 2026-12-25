@@ -14,7 +14,7 @@ need vllm "Install it with: pip install vllm (see https://docs.vllm.ai)"
 [ -n "${VLLM_TOOL_PARSER:-}" ] || die "Set VLLM_TOOL_PARSER to the tool-call parser for $STOXASTIC_MODEL. vLLM's tool calling docs list which parser each model family needs."
 port=${VLLM_PORT:-8000}
 
-use_with vllm "$STOXASTIC_MODEL" "http://localhost:$port"
+use_with vllm "$STOXASTIC_MODEL" "http://localhost:$port/v1"
 echo
 # shellcheck disable=SC2086
 exec vllm serve "$STOXASTIC_MODEL" --port "$port" --enable-auto-tool-choice --tool-call-parser "$VLLM_TOOL_PARSER" \

@@ -123,9 +123,9 @@ test('the whole suite passes when every task is solved, and each run keeps its w
 const score = (task: string, pass: boolean, tokens = 1000, trouble?: string[]): Score => ({ task, pass, outcome: pass ? 'ready' : 'failed', why: pass ? undefined : 'the check failed: wrong', tokens, ms: 61_000, turns: 1, tools: 3, ...(trouble && { trouble }) });
 
 test('results read as a table, with why each failure failed', () => {
-  const results: Results = { at: '2026-12-12T10:00:00.000Z', models: ['claude · claude-opus-5-5', 'ollama · qwen3-coder'], scores: [score('fix-crash', true), score('add-feature', false, 2500), score('rename', false, 0, ['limit', 'loop'])] };
+  const results: Results = { at: '2026-12-12T10:00:00.000Z', models: ['openrouter · some/model', 'ollama · qwen3-coder'], scores: [score('fix-crash', true), score('add-feature', false, 2500), score('rename', false, 0, ['limit', 'loop'])] };
   const lines = renderResults(results).split('\n');
-  assert.equal(lines[0], 'Model: claude · claude-opus-5-5, then ollama · qwen3-coder');
+  assert.equal(lines[0], 'Model: openrouter · some/model, then ollama · qwen3-coder');
   assert.match(lines[2]!, /^Task\s+Result\s+Outcome\s+Tokens\s+Time\s+Turns\s+Tools\s+Sent back$/);
   // Results saved before proof existed have no count of work sent back.
   assert.match(lines[3]!, /^fix-crash\s+pass\s+ready\s+1k\s+1m 1s\s+1\s+3\s+-$/);

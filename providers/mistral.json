@@ -1,7 +1,0 @@
-{
-  "title": "Mistral AI",
-  "dialect": "openai",
-  "baseUrl": "https://api.mistral.ai/v1",
-  "keyEnv": "MISTRAL_API_KEY",
-  "docs": "https://docs.mistral.ai/getting-started/models/"
-}

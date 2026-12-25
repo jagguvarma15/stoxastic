@@ -1,7 +1,0 @@
-{
-  "title": "Groq",
-  "dialect": "openai",
-  "baseUrl": "https://api.groq.com/openai/v1",
-  "keyEnv": "GROQ_API_KEY",
-  "docs": "https://console.groq.com/docs/models"
-}

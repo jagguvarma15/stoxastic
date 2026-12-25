@@ -25,17 +25,8 @@ if ! curl -fsS -m 3 "$url/api/version" >/dev/null 2>&1; then
   done
 fi
 
-# The Anthropic Messages API arrived in Ollama 0.14.
-version=$(ollama --version | sed -n 's/.*version is \([0-9][0-9.]*\).*/\1/p')
-major=${version%%.*}
-rest=${version#*.}
-minor=${rest%%.*}
-if [ "${major:-0}" -eq 0 ] && [ "${minor:-0}" -lt 14 ]; then
-  die "Ollama $version is too old; stoXastic needs 0.14 or later."
-fi
-
 ollama pull "$STOXASTIC_MODEL"
-use_with ollama "$STOXASTIC_MODEL" "$url"
+use_with ollama "$STOXASTIC_MODEL" "$url/v1"
 
 if [ -z "${started:-}" ]; then
   cat <<TEXT

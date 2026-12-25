@@ -26,7 +26,7 @@ function setup(prepare?: string, limits: Partial<Limits> = {}) {
     sandbox: { enabled: false, network: [], deny: [], write: [] },
     knowledge: { auto: true },
     proof: { checks: [], review: true, rounds: 3, checkMinutes: 15, clean: false, points: false },
-    models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
+    models: { use: ['openrouter'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: { local: { allow: ['alice'] } },
   };

@@ -1,7 +1,0 @@
-{
-  "title": "DeepSeek",
-  "dialect": "anthropic",
-  "baseUrl": "https://api.deepseek.com/anthropic",
-  "keyEnv": "DEEPSEEK_API_KEY",
-  "docs": "https://api-docs.deepseek.com"
-}

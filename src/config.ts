@@ -23,7 +23,7 @@ const role = z
 const settings = z
   .object({
     model: z.string().optional(),
-    /** A cheaper model for Claude Code's background work, such as summaries. */
+    /** A cheaper model for the explore helper. */
     smallModel: z.string().optional(),
     baseUrl: z.string().optional(),
     /** The model's context window in tokens, so the worker compacts before it overflows. */
@@ -95,7 +95,7 @@ const schema = z.object({
       /** The providers to use, in order of preference. A later one takes over when an earlier one cannot serve. */
       use: z
         .union([z.string(), z.array(z.string()).min(1)])
-        .default(['claude'])
+        .default(['openrouter'])
         .transform((use) => (Array.isArray(use) ? use : [use])),
       settings: z.record(z.string(), settings).default({}),
       /** How long a provider that failed is passed over before it is tried again. */
@@ -109,8 +109,6 @@ const schema = z.object({
     .prefault({}),
   executor: z
     .object({
-      /** Older configs named the Claude model here. It is now models.settings.claude.model. */
-      model: z.string().optional(),
       /** Shell command run once before a ticket's first turn, in the work root. Typically creates the checkout. */
       prepare: z.string().optional(),
       /**
@@ -184,7 +182,6 @@ export function loadConfig(path = CONFIG_FILE, env: Record<string, string | unde
   const raw = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const config = schema.parse(raw);
   const { models } = config;
-  if (config.executor.model && !models.settings.claude?.model) models.settings.claude = { ...models.settings.claude, model: config.executor.model };
   // For one run: STOXASTIC_PROVIDER=ollama,openrouter STOXASTIC_MODEL=qwen3-coder stoxastic run
   if (env.STOXASTIC_PROVIDER) models.use = env.STOXASTIC_PROVIDER.split(',').map((name) => name.trim()).filter(Boolean);
   const first = models.use[0];
@@ -210,7 +207,7 @@ export function exampleConfig(): string {
       proof: { checks: [], review: true, rounds: 3, checkMinutes: 15, clean: true, points: true },
       sandbox: { enabled: true, network: [], deny: [], write: [] },
       knowledge: { auto: true },
-      models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } }, roles: { survey: { effort: 'low' } } },
+      models: { use: ['openrouter'], settings: { openrouter: { model: '<a model OpenRouter serves>' } }, roles: { survey: { effort: 'low' } } },
       sources: {
         local: { allow: [userInfo().username] },
         github: { repo: 'OWNER/REPO', mention: '@stoxastic', allow: ['your-github-login'], checkout: '../path/to/a/clone' },

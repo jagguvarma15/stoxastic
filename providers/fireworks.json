@@ -1,7 +1,0 @@
-{
-  "title": "Fireworks AI",
-  "dialect": "openai",
-  "baseUrl": "https://api.fireworks.ai/inference/v1",
-  "keyEnv": "FIREWORKS_API_KEY",
-  "docs": "https://fireworks.ai/models"
-}

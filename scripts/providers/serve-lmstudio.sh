@@ -11,4 +11,4 @@ port=${LMSTUDIO_PORT:-1234}
 
 lms server start --port "$port"
 lms load "$STOXASTIC_MODEL"
-use_with lmstudio "$STOXASTIC_MODEL" "http://localhost:$port"
+use_with lmstudio "$STOXASTIC_MODEL" "http://localhost:$port/v1"

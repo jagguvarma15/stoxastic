@@ -115,7 +115,7 @@ export function everyCase(stateDir: string): State {
     { kind: 'tool', id: 'a', name: 'Edit', input: 'total.js', ok: true, ms: 20, spent: 4000 },
     { kind: 'proving', round: 1 },
   ];
-  const ended = (outcome: string): TraceEvent => ({ kind: 'end', outcome, ms: 9000, route: 'claude', model: 'opus', usage: { input: 5000, output: 100 } });
+  const ended = (outcome: string): TraceEvent => ({ kind: 'end', outcome, ms: 9000, route: 'openrouter', model: 'opus', usage: { input: 5000, output: 100 } });
   write('T5', [...worked, { kind: 'proof', pass: true, round: 1, failed: [], ms: 4200, ...PROVEN }, ended('ready')]);
   write('T9', [...worked, { kind: 'proof', pass: true, round: 1, failed: [], ms: 5100, ...CHECK }, ended('ready')]);
   write('T3', [...worked, { kind: 'proof', pass: false, round: 3, failed: ['check: npm test', 'review: 1 must-fix', 'points: 1 not met'], ms: 1200, ...SENT_BACK }, ended('blocked')]);

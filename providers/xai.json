@@ -1,7 +1,0 @@
-{
-  "title": "xAI (Grok)",
-  "dialect": "openai",
-  "baseUrl": "https://api.x.ai/v1",
-  "keyEnv": "XAI_API_KEY",
-  "docs": "https://docs.x.ai/docs/models"
-}

@@ -14,7 +14,7 @@ need llama-server "Install llama.cpp, for example: brew install llama.cpp"
 port=${LLAMACPP_PORT:-8080}
 model=${STOXASTIC_MODEL:-$(basename "$LLAMACPP_MODEL_PATH" .gguf)}
 
-use_with llamacpp "$model" "http://localhost:$port"
+use_with llamacpp "$model" "http://localhost:$port/v1"
 echo
 # --jinja applies the model's own chat template, which tool calling needs.
 # shellcheck disable=SC2086
