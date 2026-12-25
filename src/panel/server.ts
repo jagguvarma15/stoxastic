@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
@@ -10,6 +10,7 @@ import { runningPid } from '../lock.ts';
 import { requestStop, statePath } from '../runtime.ts';
 import { loadState } from '../store.ts';
 import { Trace } from '../trace.ts';
+import { readNotes, SETTINGS, writeNotes, type Settings } from './notes.ts';
 import { changeView, local, overviewView, ticketView } from './view.ts';
 
 export interface PanelOptions {
@@ -71,8 +72,9 @@ function loadApp(dir: string): Map<string, File> {
 /**
  * A page on this machine where a person decides on the work. It is a process
  * of its own: it reads the files stoXastic writes, and changes none of them. A
- * stop goes the way `stoxastic stop` does, and the one thing it keeps is a note
- * of its own, of which finished work a person said they have decided on.
+ * stop goes the way `stoxastic stop` does, and the one thing it keeps is its
+ * own notes: which finished work a person said they have decided on, which
+ * files they have looked at, and how they like the page.
  *
  * Nothing but the empty app is served without the key. Workers are closed off
  * from stoXastic's state but can reach services on this machine, so an open
@@ -86,16 +88,13 @@ export async function openPanel(options: PanelOptions): Promise<Panel> {
   const app = loadApp(options.app ?? APP);
   const common = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': POLICY };
 
-  /** Finished work with no pull request that a person said they have decided on. Only they can know. */
-  const notes = join(stateDir, 'panel.json');
-  const decided = (): Set<string> => {
-    try {
-      const kept: unknown = JSON.parse(readFileSync(notes, 'utf8')).decided;
-      return new Set(Array.isArray(kept) ? kept.filter((id) => typeof id === 'string') : []);
-    } catch {
-      return new Set();
-    }
-  };
+  /**
+   * The page, saying how the person likes it before any script runs, so it is
+   * never drawn one way and then another. Only values from the fixed list are
+   * ever written into it.
+   */
+  const page = (settings: Settings): Buffer =>
+    Buffer.from(app.get('/index.html')!.body.toString('utf8').replace('<html ', `<html data-theme="${settings.theme}" data-density="${settings.density}" `));
 
   const allowed = (request: IncomingMessage) => {
     const given = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
@@ -112,33 +111,51 @@ export async function openPanel(options: PanelOptions): Promise<Panel> {
       response.writeHead(same ? 304 : status, { ...common, 'cache-control': 'no-store', 'content-type': 'application/json', etag: tag });
       response.end(same ? undefined : text);
     };
-    const file = request.method === 'GET' ? app.get(SCREEN.test(path) ? '/index.html' : path) : undefined;
+    const screen = SCREEN.test(path) || path === '/index.html';
+    const file = request.method === 'GET' ? app.get(screen ? '/index.html' : path) : undefined;
     if (file) {
       // A built file's name changes with its content. The page that names them must always be fresh.
       const lasting = path.startsWith('/assets/');
       response.writeHead(200, { ...common, 'cache-control': lasting ? 'max-age=31536000, immutable' : 'no-store', 'content-type': file.type });
-      return void response.end(file.body);
+      return void response.end(screen ? page(readNotes(stateDir).settings) : file.body);
     }
     if (!path.startsWith('/api/')) return send(404, { error: 'There is nothing here.' });
     if (!allowed(request)) return send(401, { error: 'This address has no valid key.' });
 
     const running = runningPid(stateDir) !== undefined;
     const state = loadState(statePath(stateDir));
-    if (request.method === 'GET' && path === '/api/overview') return send(200, overviewView(state, limits, now(), running, (id) => trace.read(id), (id) => loadChange(stateDir, id) !== undefined, decided()));
+    const notes = readNotes(stateDir);
+    if (request.method === 'GET' && path === '/api/overview') {
+      return send(200, { ...overviewView(state, limits, now(), running, (id) => trace.read(id), (id) => loadChange(stateDir, id) !== undefined, new Set(notes.decided)), settings: notes.settings });
+    }
 
-    const [, id = '', part] = /^\/api\/tickets\/(T\d+)(?:\/(stop|change|decided|undecided))?$/.exec(path) ?? [];
+    const [, name = '', value = ''] = /^\/api\/settings\/([a-z]+)\/([a-z]+)$/.exec(path) ?? [];
+    if (name) {
+      if (request.method !== 'POST') return send(405, { error: 'That cannot be done here.' });
+      if (!Object.hasOwn(SETTINGS, name) || !(SETTINGS[name as keyof Settings] as readonly string[]).includes(value)) return send(404, { error: 'There is no such setting.' });
+      writeNotes(stateDir, { ...notes, settings: { ...notes.settings, [name]: value } });
+      return send(200, { [name]: value });
+    }
+
+    const [, id = '', part, hash = ''] = /^\/api\/tickets\/(T\d+)(?:\/(stop|change|decided|undecided|viewed|unviewed)(?:\/([0-9a-f]{16}))?)?$/.exec(path) ?? [];
     const ticket = Object.hasOwn(state.tickets, id) ? state.tickets[id] : undefined;
     if (!ticket) return send(404, { error: 'There is no such ticket.' });
-    if (request.method === 'GET' && !part) return send(200, ticketView(ticket, limits, running, trace.read(id), loadChange(stateDir, id) !== undefined, decided().has(id)));
-    if (request.method === 'GET' && part === 'change') return send(200, changeView(loadChange(stateDir, id), trace.read(id), loadProfile(stateDir)?.tests));
+    const marking = part === 'viewed' || part === 'unviewed';
+    if (Boolean(hash) !== marking) return send(404, { error: 'There is nothing here.' });
+    if (request.method === 'GET' && !part) return send(200, ticketView(ticket, limits, running, trace.read(id), loadChange(stateDir, id) !== undefined, notes.decided.includes(id)));
+    const change = () => changeView(loadChange(stateDir, id), trace.read(id), loadProfile(stateDir)?.tests, notes.viewed[id]);
+    if (request.method === 'GET' && part === 'change') return send(200, change());
+    if (request.method === 'POST' && marking) {
+      // Only a file of the change as it is now can be marked: a mark on an older state of it would say nothing.
+      if (!Object.values(change().hashes).includes(hash)) return send(409, { error: 'That file has changed since. Look at it again.' });
+      const others = (notes.viewed[id] ?? []).filter((each) => each !== hash);
+      writeNotes(stateDir, { ...notes, viewed: { ...notes.viewed, [id]: part === 'viewed' ? [...others, hash] : others } });
+      return send(200, { viewed: part === 'viewed' });
+    }
     if (request.method === 'POST' && (part === 'decided' || part === 'undecided')) {
       if (!local(ticket, loadChange(stateDir, id) !== undefined)) return send(409, { error: `${id} has no decision that is taken here.` });
-      const all = decided();
-      if (part === 'decided') all.add(id);
-      else all.delete(id);
-      // The panel's own note, beside the state and never in it.
-      writeFileSync(`${notes}.tmp`, JSON.stringify({ decided: [...all] }));
-      renameSync(`${notes}.tmp`, notes);
+      const others = notes.decided.filter((each) => each !== id);
+      writeNotes(stateDir, { ...notes, decided: part === 'decided' ? [...others, id] : others });
       return send(200, { decided: part === 'decided' });
     }
     if (request.method === 'POST' && part === 'stop') {

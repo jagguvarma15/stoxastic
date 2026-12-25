@@ -260,28 +260,59 @@ It has two screens.
 
 **The queue** lists what waits for you, in the order to take it:
 
-1. **Decisions.** Work that says it is ready, each marked `Proven`, `Check 3 things` or `Not proven`. With a pull request it waits until the pull request is merged or closed. Finished work with no pull request waits until you say on its page that you have decided, because nothing else can know.
+1. **Decisions.** Work that says it is ready, each marked `Proven`, `Check 3 things` or `Not proven`. With a pull request it waits until the pull request is merged or closed. Finished work with no pull request waits until you say that you have decided, because nothing else can know.
 2. **Answers.** Work that stands still until you reply: a question, a block, a failure, a limit.
 3. **Coming.** What is being worked on, with what it is doing at this moment, and what waits for an event such as a CI result.
 
-What is settled is out of the way until you ask for it.
+What is settled is on a tab of its own, `Earlier`. A box filters the queue by title, ticket or repository. It can be grouped by repository in place of by standing, and sorted by newest or by most left to check. These choices are in the address, so a reload or a bookmark keeps them.
 
 **The case** is one page for one ticket, in the order you need it to decide:
 
-1. **The verdict**, in one sentence, with the worker's own summary and the link to the pull request. You still merge on GitHub. Work that is not ready says why here, with what went wrong in its last turn.
+1. **The verdict**, in one sentence, with the worker's own summary and the link to the pull request. You still merge on GitHub. Work that is not ready says why here, with what went wrong in its last turn. Once the verdict scrolls out of view, a bar at the top keeps it and its buttons at hand.
 2. **What was asked**: the request in your words, and [the points it was read into](#proof-before-ready). Each point says how far its evidence goes: shown by a test that fails without the change, confirmed by the reviewer reading the code, the worker's word only, could not be confirmed, or not met.
-3. **Check these yourself**: everything that rests on less than full evidence. It is the same list the reply on the thread carried, word for word.
+3. **Check these yourself**: everything that rests on less than full evidence. It is the same list the reply on the thread carried, word for word. Each line leads to what it is about: the check, the point, the flag or the review.
 4. **Evidence**: how each check went and where it ran, whether the new tests fail without the change, each flag with its ruling, and the reviewer's findings.
-5. **The change**, in three parts: the tests, the code, and what says how the work is checked and what it depends on. The reviewer's findings and the flags sit under the lines they name.
+5. **The change**, in three parts: the tests, the code, and what says how the work is checked and what it depends on. A list of its files sits beside it, to filter and to jump from. Code is colored, and the words that changed within a line are marked. The reviewer's findings and the flags sit under the lines they name. Each file can be folded away and marked as viewed. A mark is kept by the content of that file's change, so a file the worker changes again has to be looked at again. A file with more than 400 changed lines, and every file after the first 1,500 changed lines, is shown when you ask for it.
 6. **The record**, shut until you open it: every turn, in steps headed by what the worker said it was doing, with its tool calls and what was sent back and why.
 
-Press ⌘K or Ctrl-K to find a ticket, and `j` and `k` to walk through the queue. `Copy the case` puts a ticket's case on the clipboard as Markdown. The page can notify you when a decision or a question starts to wait; that is off until you turn it on.
+An outline of these parts sits beside the page where there is room, and in a `Jump to` menu where there is not.
 
-The page shows and does not decide. It can do two things: stop a ticket, as `stoxastic stop` does, and note that you have decided on finished work that has no pull request. That note is the panel's own, in `.stoxastic/panel.json`; the state stoXastic works from is never written. Requests and replies still go where the conversation is, and each ticket says where that is.
+`Copy the case` puts a ticket's case on the clipboard as Markdown.
+
+### Keys
+
+Press `?` on any screen to see them.
+
+| Where | Key | What it does |
+| --- | --- | --- |
+| Anywhere | ⌘K or Ctrl-K | Find a ticket |
+| The queue | `j` `k` | Next and previous ticket |
+| | Enter | Open the case |
+| | `o` | Open its pull request |
+| | `e` | Say you have decided, for finished work with no pull request. It can be taken back. |
+| | `/` | Filter |
+| A case | `n` `p` | Next and previous thing to check, with what it is about brought into view |
+| | `o` | Open the pull request |
+| | `c` | Copy the case |
+| | `j` `k` | Next and previous ticket |
+| | `u` | Back to the queue |
+| A change | `]` `[` | Next and previous file |
+| | `f` | Next flag or finding |
+| | `v` | Mark the file in view as viewed |
+
+A key does nothing while you type in a field or while a dialog is open.
+
+### Settings
+
+The gear in the side bar opens them: the theme (your system's, light, dark or dark dimmed), how much room rows take, whether a change is first shown unified or side by side, and whether the page notifies you when a decision or a question starts to wait. Notifications are off until you turn them on. Where your system asks for more contrast, the light and dark themes use their high-contrast forms.
+
+The page shows and does not decide. It can do two things to the work: stop a ticket, as `stoxastic stop` does, and note that you have decided on finished work that has no pull request. That note, your marks on files and your settings are the panel's own, in `.stoxastic/panel.json`; the state stoXastic works from is never written. Requests and replies still go where the conversation is, and each ticket says where that is.
 
 - **The address holds a key.** It is new at every start, and without it the panel gives out nothing. Workers are closed off from stoXastic's state but can reach services on this machine, so the panel must not be open to them. The page takes the key out of the address bar once it has loaded.
 - **It listens on this machine only, and loads nothing from anywhere else.** `--port <number>` gives it a fixed port.
 - **It shows what stoXastic records**, and no model writes any of it. What the model thinks to itself is not recorded. The numbers across all tickets are in `stoxastic stats`.
+
+The panel's look follows [Primer](https://primer.style), GitHub's design system: its colors, type and sizes come from [`@primer/primitives`](https://github.com/primer/primitives) and its icons from [Octicons](https://github.com/primer/octicons), both © GitHub Inc. under the MIT license. Only the tokens the panel uses are copied into it, by `scripts/primer-tokens.ts`. The panel uses none of GitHub's components and none of its pages. In the dark dimmed theme, small colored text is moved a little toward the color of plain text, because some of Primer's colors there fall short of the contrast people need to read small text.
 
 ## Choosing where the model runs
 

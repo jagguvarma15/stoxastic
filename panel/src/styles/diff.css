@@ -1,0 +1,41 @@
+/* The change viewer, in Primer's colors for a diff and for code. Loaded with the viewer, not with the page. */
+.diff {
+  --diff-font-family: var(--fontStack-monospace);
+  --diff-text-color: var(--fgColor-default);
+  --diff-background-color: var(--bgColor-default);
+  --diff-selection-background-color: var(--selection-bgColor);
+  --diff-gutter-insert-background-color: var(--diffBlob-additionNum-bgColor);
+  --diff-gutter-insert-text-color: var(--diffBlob-additionNum-fgColor);
+  --diff-gutter-delete-background-color: var(--diffBlob-deletionNum-bgColor);
+  --diff-gutter-delete-text-color: var(--diffBlob-deletionNum-fgColor);
+  --diff-code-insert-background-color: var(--diffBlob-additionLine-bgColor);
+  --diff-code-insert-text-color: var(--diffBlob-additionLine-fgColor);
+  --diff-code-delete-background-color: var(--diffBlob-deletionLine-bgColor);
+  --diff-code-delete-text-color: var(--diffBlob-deletionLine-fgColor);
+  --diff-code-insert-edit-background-color: var(--diffBlob-additionWord-bgColor);
+  --diff-code-insert-edit-text-color: var(--diffBlob-additionWord-fgColor);
+  --diff-code-delete-edit-background-color: var(--diffBlob-deletionWord-bgColor);
+  --diff-code-delete-edit-text-color: var(--diffBlob-deletionWord-fgColor);
+  font-size: 0.75rem;
+  min-width: 34rem;
+}
+.diff-line { line-height: 1.25rem; }
+.diff-gutter { color: var(--fgColor-muted); cursor: default; }
+.diff-code { padding-inline: 0.75rem; }
+.diff-code-edit { border-radius: 2px; }
+.diff-hunk-head { padding: 0.25rem 0.75rem; background: var(--diffBlob-hunkLine-bgColor); color: var(--diffBlob-hunkLine-fgColor); font-family: var(--fontStack-monospace); font-size: 0.75rem; }
+
+/* Code, colored as GitHub colors it. In the dimmed theme each color is moved a little toward plain text, as tokens.css says why. */
+.diff .token.comment, .diff .token.prolog, .diff .token.doctype, .diff .token.cdata { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-comment)); }
+.diff .token.keyword, .diff .token.operator, .diff .token.atrule, .diff .token.important, .diff .token.rule { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-keyword)); }
+.diff .token.string, .diff .token.char, .diff .token.attr-value, .diff .token.template-string { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-string)); }
+.diff .token.regex { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-string-regexp)); }
+.diff .token.number, .diff .token.boolean, .diff .token.constant, .diff .token.symbol, .diff .token.property, .diff .token.attr-name, .diff .token.builtin, .diff .token.variable { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-constant)); }
+.diff .token.function, .diff .token.class-name, .diff .token.selector { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-entity)); }
+.diff .token.tag { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-entity-tag)); }
+.diff .token.title { color: color-mix(in srgb, var(--fgColor-default) var(--text-mix), var(--color-prettylights-syntax-markup-heading)); font-weight: 600; }
+.diff .token.bold { font-weight: 600; }
+.diff .token.italic { font-style: italic; }
+.diff .token.punctuation, .diff .token.template-string .token.interpolation { color: var(--fgColor-default); }
+/* A word that is marked as changed is read against the mark, so it takes the mark's own color. */
+.diff .diff-code-edit .token { color: inherit; }

@@ -4,6 +4,7 @@
 // work. So everything here is told as a case. What was asked, what was
 // established about the result, and what is left for the person to check.
 
+import { createHash } from 'node:crypto';
 import { caseOf, type Case } from '../case.ts';
 import { compact, usedBy, type Limits } from '../core/limits.ts';
 import { asks, openPullRequests, stage, tokens, type State, type Ticket } from '../core/model.ts';
@@ -74,6 +75,9 @@ const row = (ticket: Ticket) => ({
   endedAt: ticket.end?.at,
   tokens: tokens(ticket.usage),
   thread: ticket.threads[0] ?? '',
+  /** The repository its thread is in, for work that came from one. */
+  repo: /^([\w.-]+\/[\w.-]+)#\d+$/.exec(ticket.threads[0] ?? '')?.[1],
+  createdAt: ticket.createdAt,
   /** The last thing it reported, for a person who only reads the list. */
   said: (claimed(ticket) && ticket.result?.summary) || ticket.reports.at(-1)?.summary,
 });
@@ -181,6 +185,8 @@ function caseView(ticket: Ticket, limits: Limits, running: boolean, events: Trac
     /** The case, for work that passed its proof. */
     established: ready && judged?.pass ? found!.established : [],
     toCheck: ready && judged?.pass ? found!.toCheck : [],
+    /** What each thing to check is about, in the same order. */
+    about: ready && judged?.pass ? found!.about : [],
     /** Everything the last proof established, whether it passed or not. */
     proof: judged,
     record,
@@ -233,10 +239,22 @@ function writeUp(shown: ReturnType<typeof caseView>): string {
 }
 
 /** What a ticket changed, in the parts a person reads it in, with what was found and flagged in it. */
-export function changeView(diff: string | undefined, events: Traced[], tests: string[] = []) {
+export function changeView(diff: string | undefined, events: Traced[], tests: string[] = [], viewed: readonly string[] = []) {
   const proof = lastProof(events);
-  const parts = Object.fromEntries((diff ? parse(diff) : []).map((file) => [file.file, partOf(file.file, tests)]));
-  return { diff: diff ?? '', parts, findings: proof?.verdict?.findings ?? [], flags: proof?.flags ?? [] };
+  const files = diff ? parse(diff) : [];
+  const parts = Object.fromEntries(files.map((file) => [file.file, partOf(file.file, tests)]));
+  const hashes = Object.fromEntries(files.map((file) => [file.file, hashOf(file)]));
+  return { diff: diff ?? '', parts, hashes, viewed: files.filter((file) => viewed.includes(hashes[file.file]!)).map((file) => file.file), findings: proof?.verdict?.findings ?? [], flags: proof?.flags ?? [] };
+}
+
+/**
+ * A name for one file's change, which changes when the change does. A person's
+ * mark that they have looked at a file is kept under it, so a file that is
+ * changed again has to be looked at again.
+ */
+function hashOf(file: ReturnType<typeof parse>[number]): string {
+  const lines = [file.file, ...file.removed.map((line) => `-${line.line} ${line.text}`), ...file.added.map((line) => `+${line.line} ${line.text}`)];
+  return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16);
 }
 
 export type OverviewView = ReturnType<typeof overviewView>;

@@ -1,9 +1,13 @@
 import { QueryClient, useQuery } from '@tanstack/react-query';
-import type { ChangeView, OverviewView, TicketView } from '../../src/panel/view.ts';
+import type { Settings } from '../../src/panel/notes.ts';
+import type { ChangeView, OverviewView as Queue, TicketView } from '../../src/panel/view.ts';
 import { key } from './key.ts';
 import { useNotices } from './notify.ts';
 
-export type { ChangeView, OverviewView, TicketView };
+/** The queue, with how the person likes the page. */
+export type OverviewView = Queue & { settings: Settings };
+export type { ChangeView, Settings, TicketView };
+export type About = TicketView['about'][number];
 export type Standing = TicketView['standing'];
 export type Point = TicketView['points'][number];
 export type Proof = NonNullable<TicketView['proof']>;
@@ -47,9 +51,21 @@ export const useOverview = () =>
 
 export const useTicket = (id: string) => useQuery({ queryKey: ['ticket', id], queryFn: () => ask<TicketView>(`/api/tickets/${id}`) });
 
-export const useChange = (id: string) => useQuery({ queryKey: ['change', id], queryFn: () => ask<ChangeView>(`/api/tickets/${id}/change`), refetchInterval: 3000 });
+/** The change a ticket made. It is asked for only where there is one. */
+export const useChange = (id: string, on = true) => useQuery({ queryKey: ['change', id], queryFn: () => ask<ChangeView>(`/api/tickets/${id}/change`), refetchInterval: 3000, enabled: on });
 
 export const stopTicket = (id: string) => ask<{ running: boolean }>(`/api/tickets/${id}/stop`, 'POST');
 
 /** Say that the decision on finished work with no pull request is taken, or that it is not after all. */
 export const decideTicket = (id: string, decided: boolean) => ask<{ decided: boolean }>(`/api/tickets/${id}/${decided ? 'decided' : 'undecided'}`, 'POST');
+
+/** Say that a file of a change has been looked at, or that it has not after all. The file is named by the hash of its change. */
+export const viewFile = (id: string, hash: string, viewed: boolean) => ask<{ viewed: boolean }>(`/api/tickets/${id}/${viewed ? 'viewed' : 'unviewed'}/${hash}`, 'POST');
+
+/** Keep one setting. The page takes it on at once, and the panel remembers it for the next start. */
+export async function keep<Name extends keyof Settings>(name: Name, value: Settings[Name]): Promise<void> {
+  if (name !== 'diff') document.documentElement.dataset[name] = value;
+  queries.setQueryData<OverviewView>(['overview'], (all) => all && { ...all, settings: { ...all.settings, [name]: value } });
+  await ask(`/api/settings/${name}/${value}`, 'POST');
+  await queries.invalidateQueries({ queryKey: ['overview'] });
+}
